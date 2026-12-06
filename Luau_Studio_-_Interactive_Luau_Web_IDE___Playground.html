@@ -1,0 +1,3230 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Luau Studio — Interactive Luau Web IDE & Playground</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet" />
+  <!-- Fengari Web Lua 5.3 VM -->
+  <script src="https://cdn.jsdelivr.net/npm/fengari-web@0.1.4/dist/fengari-web.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+          },
+          colors: {
+            ide: {
+              bg: '#0b0e14',
+              panel: '#111622',
+              surface: '#161c2c',
+              border: '#232c42',
+              hover: '#1e263b',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.35);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(100, 116, 139, 0.55);
+    }
+
+    /* Synchronized Code Editor Overlay Architecture */
+    .editor-container {
+      position: relative;
+      overflow: hidden;
+    }
+    .editor-layer {
+      font-family: 'JetBrains Mono', monospace;
+      line-height: 1.6;
+      letter-spacing: 0px;
+      tab-size: 4;
+      -moz-tab-size: 4;
+      white-space: pre;
+      word-wrap: normal;
+      overflow-wrap: normal;
+      padding: 16px;
+      margin: 0;
+      border: 0;
+      box-sizing: border-box;
+      font-variant-ligatures: none;
+    }
+    #code-backdrop {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 1;
+    }
+    #code-textarea {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      color: #e2e8f0;
+      -webkit-text-fill-color: #e2e8f0;
+      caret-color: #ffffff;
+      resize: none;
+      outline: none;
+      overflow: auto;
+      z-index: 2;
+      -webkit-overflow-scrolling: touch;
+    }
+    html:not(.dark) #code-textarea {
+      color: #1e293b;
+      -webkit-text-fill-color: #1e293b;
+      caret-color: #0284c7;
+    }
+    #code-textarea.hl-ready {
+      color: transparent !important;
+      -webkit-text-fill-color: transparent !important;
+    }
+    #code-textarea::selection {
+      background: rgba(56, 189, 248, 0.28);
+    }
+
+    /* Luau Syntax Highlighting Tokens (Dark Mode) */
+    .tok-keyword { color: #ff7b72; font-weight: 500; }
+    .tok-type-kw { color: #79c0ff; font-weight: 600; }
+    .tok-type { color: #56d4dd; }
+    .tok-builtin { color: #d2a8ff; }
+    .tok-func { color: #d2a8ff; }
+    .tok-string { color: #a5d6ff; }
+    .tok-interp { color: #ffa657; }
+    .tok-number { color: #79c0ff; }
+    .tok-boolean { color: #79c0ff; font-weight: 600; }
+    .tok-operator { color: #ff7b72; }
+    .tok-comment { color: #6e7681; font-style: italic; }
+
+    /* Luau Syntax Highlighting Tokens (Light Mode) */
+    html:not(.dark) .tok-keyword { color: #cf222e; font-weight: 500; }
+    html:not(.dark) .tok-type-kw { color: #0550ae; font-weight: 600; }
+    html:not(.dark) .tok-type { color: #0969da; }
+    html:not(.dark) .tok-builtin { color: #8250df; }
+    html:not(.dark) .tok-func { color: #8250df; }
+    html:not(.dark) .tok-string { color: #0a3069; }
+    html:not(.dark) .tok-interp { color: #bc4c00; }
+    html:not(.dark) .tok-number { color: #0550ae; }
+    html:not(.dark) .tok-boolean { color: #0550ae; font-weight: 600; }
+    html:not(.dark) .tok-operator { color: #cf222e; }
+    html:not(.dark) .tok-comment { color: #6e7781; font-style: italic; }
+
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .log-entry {
+      animation: fadeSlideIn 0.15s ease-out forwards;
+    }
+
+    .resizer-x {
+      cursor: col-resize;
+      transition: background-color 0.15s;
+    }
+    .resizer-x:hover, .resizer-x.active {
+      background-color: #0ea5e9;
+    }
+    .resizer-y {
+      cursor: row-resize;
+      transition: background-color 0.15s;
+    }
+    .resizer-y:hover, .resizer-y.active {
+      background-color: #0ea5e9;
+    }
+
+    /* VS Code / Roblox Studio IntelliSense Popup */
+    #intellisense-popup {
+      box-shadow: 0 14px 36px -4px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.18);
+      animation: fadeSlideIn 0.1s ease-out forwards;
+    }
+    .ac-item-active {
+      background-color: rgba(14, 165, 233, 0.24) !important;
+      color: #38bdf8 !important;
+    }
+    html:not(.dark) .ac-item-active {
+      background-color: rgba(2, 132, 199, 0.14) !important;
+      color: #0369a1 !important;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 text-slate-900 dark:bg-ide-bg dark:text-slate-100 select-none">
+
+  <!-- TOP NAVIGATION & TOOLBAR -->
+  <header class="h-14 shrink-0 border-b border-slate-200 dark:border-ide-border bg-white dark:bg-ide-panel px-3 sm:px-4 flex items-center justify-between gap-2 z-20">
+    <!-- Branding -->
+    <div class="flex items-center gap-2.5 shrink-0">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-md shadow-sky-500/20">
+        <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+          <polyline points="12 22 12 12"></polyline>
+          <polyline points="21 7 12 12 3 7"></polyline>
+          <circle cx="16.5" cy="9.5" r="1.2" fill="currentColor" stroke="none"></circle>
+        </svg>
+      </div>
+      <div class="flex flex-col">
+        <div class="flex items-center gap-1.5">
+          <span class="font-bold text-sm sm:text-base tracking-tight">Luau Studio</span>
+          <span class="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/20">v0.650</span>
+        </div>
+        <span class="hidden md:block text-[11px] text-slate-500 dark:text-slate-400 leading-none">Roblox & Typed Luau IDE</span>
+      </div>
+    </div>
+
+    <!-- Primary Controls & Presets -->
+    <div class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto py-1">
+      <!-- Run Code Button -->
+      <button id="btn-run" title="Run Luau Code (Ctrl + Enter)" class="flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white font-medium text-xs sm:text-sm shadow-sm shadow-emerald-600/25 transition-all cursor-pointer shrink-0">
+        <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        <span>Run</span>
+        <kbd class="hidden lg:inline-block text-[10px] bg-emerald-700/80 text-emerald-100 px-1.5 py-0.5 rounded font-mono">Ctrl+↵</kbd>
+      </button>
+
+      <!-- Check Types Button -->
+      <button id="btn-typecheck" title="Run Static Luau Type & Syntax Checker" class="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 border border-sky-500/25 font-medium text-xs sm:text-sm transition-all cursor-pointer shrink-0">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 11l3 3L22 4"></path><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+        <span>Check Types</span>
+      </button>
+
+      <!-- Trigger IntelliSense Suggest Button (Great for iPadOS / Touch) -->
+      <button id="btn-suggest" title="Open IntelliSense Auto-Complete (Ctrl + Space)" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-600 dark:text-purple-300 border border-purple-500/25 font-medium text-xs sm:text-sm transition-all cursor-pointer shrink-0">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"></path></svg>
+        <span>Suggest</span>
+      </button>
+
+      <!-- Presets Dropdown -->
+      <div class="relative shrink-0">
+        <select id="preset-select" aria-label="Load Luau Code Example" class="appearance-none bg-slate-100 dark:bg-ide-surface hover:bg-slate-200/70 dark:hover:bg-ide-hover border border-slate-200 dark:border-ide-border text-xs sm:text-sm rounded-lg pl-2.5 pr-7 py-1.5 font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/40 cursor-pointer transition-colors">
+          <option value="welcome">Preset: Hello World & Modules</option>
+          <option value="types">Preset: Generics & Type Checking</option>
+          <option value="strings_ops">Preset: Interpolation & Compound Ops</option>
+          <option value="iteration">Preset: Generalized Iteration & Tables</option>
+          <option value="coroutines">Preset: Coroutines, Tasks & Vectors</option>
+        </select>
+        <svg class="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </div>
+
+      <!-- Format Indentation -->
+      <button id="btn-format" title="Format Indentation" class="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg bg-slate-100 dark:bg-ide-surface hover:bg-slate-200 dark:hover:bg-ide-hover border border-slate-200 dark:border-ide-border text-slate-600 dark:text-slate-300 text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer shrink-0">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" y1="10" x2="7" y2="10"></line><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="14" x2="3" y2="14"></line><line x1="21" y1="18" x2="7" y2="18"></line></svg>
+        <span class="hidden xl:inline">Format</span>
+      </button>
+
+      <!-- Download .luau -->
+      <button id="btn-download" title="Download Active .luau File" class="p-1.5 sm:px-2.5 sm:py-1.5 rounded-lg bg-slate-100 dark:bg-ide-surface hover:bg-slate-200 dark:hover:bg-ide-hover border border-slate-200 dark:border-ide-border text-slate-600 dark:text-slate-300 text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer shrink-0">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        <span class="hidden xl:inline">Export</span>
+      </button>
+
+      <!-- Font Size Adjuster -->
+      <div class="hidden md:flex items-center bg-slate-100 dark:bg-ide-surface border border-slate-200 dark:border-ide-border rounded-lg overflow-hidden shrink-0">
+        <button id="btn-font-dec" title="Decrease Font Size" class="px-2 py-1.5 hover:bg-slate-200 dark:hover:bg-ide-hover text-xs font-mono font-bold text-slate-600 dark:text-slate-300 cursor-pointer">A-</button>
+        <span id="font-size-label" class="px-1.5 text-[11px] font-mono text-slate-500 dark:text-slate-400">14px</span>
+        <button id="btn-font-inc" title="Increase Font Size" class="px-2 py-1.5 hover:bg-slate-200 dark:hover:bg-ide-hover text-xs font-mono font-bold text-slate-600 dark:text-slate-300 cursor-pointer">A+</button>
+      </div>
+
+      <!-- Theme Toggle -->
+      <button id="btn-theme" title="Toggle Dark / Light Mode" class="p-1.5 rounded-lg bg-slate-100 dark:bg-ide-surface hover:bg-slate-200 dark:hover:bg-ide-hover border border-slate-200 dark:border-ide-border text-slate-600 dark:text-slate-300 transition-colors cursor-pointer shrink-0">
+        <svg id="icon-sun" class="w-4 h-4 hidden dark:block text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+        <svg id="icon-moon" class="w-4 h-4 block dark:hidden text-slate-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE (SPLIT PANE: EDITOR + CONSOLE) -->
+  <main id="workspace" class="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+
+    <!-- LEFT / TOP PANE: CODE EDITOR -->
+    <section id="editor-pane" class="flex flex-col min-w-0 min-h-0 bg-white dark:bg-ide-bg" style="flex: 1 1 58%;">
+      <!-- File Tab Bar -->
+      <div class="h-10 shrink-0 bg-slate-100 dark:bg-ide-panel border-b border-slate-200 dark:border-ide-border flex items-center justify-between px-2 gap-2">
+        <div id="file-tabs" class="flex items-center gap-1 overflow-x-auto py-1">
+          <!-- File tabs dynamically injected here -->
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button id="btn-new-file" title="Create New .luau File" class="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-ide-hover transition-colors cursor-pointer">
+            <svg class="w-3.5 h-3.5 text-sky-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <span class="hidden sm:inline">New File</span>
+          </button>
+          <button id="btn-reset-workspace" title="Reset Workspace to Default Preset" class="p-1 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-200/80 dark:hover:bg-ide-hover transition-colors cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Touch / iPadOS Quick-Code Accessory Bar -->
+      <div id="touch-quick-bar" class="shrink-0 bg-slate-50 dark:bg-[#0e131e] border-b border-slate-200/80 dark:border-ide-border/80 px-2 py-1 flex items-center gap-1.5 overflow-x-auto text-xs font-mono">
+        <button type="button" data-quick="tab" class="px-2.5 py-1 rounded bg-slate-200/80 dark:bg-ide-surface hover:bg-sky-500/20 text-slate-700 dark:text-slate-200 font-semibold shrink-0 cursor-pointer">⇥ Tab</button>
+        <button type="button" data-quick="suggest" class="px-2.5 py-1 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/25 font-semibold shrink-0 cursor-pointer">✦ Auto-Suggest</button>
+        <button type="button" data-insert="local " class="px-2 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-rose-600 dark:text-rose-400 shrink-0 cursor-pointer">local</button>
+        <button type="button" data-insert="function " class="px-2 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-rose-600 dark:text-rose-400 shrink-0 cursor-pointer">function</button>
+        <button type="button" data-insert="end" class="px-2 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-rose-600 dark:text-rose-400 shrink-0 cursor-pointer">end</button>
+        <button type="button" data-insert=": " class="px-2.5 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-sky-600 dark:text-sky-300 shrink-0 cursor-pointer">:</button>
+        <button type="button" data-insert=" -> " class="px-2 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-sky-600 dark:text-sky-300 shrink-0 cursor-pointer">-&gt;</button>
+        <button type="button" data-pair="{}" class="px-2 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-slate-700 dark:text-slate-200 shrink-0 cursor-pointer">{}</button>
+        <button type="button" data-pair="()" class="px-2 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-slate-700 dark:text-slate-200 shrink-0 cursor-pointer">()</button>
+        <button type="button" data-pair='""' class="px-2 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-amber-600 dark:text-amber-300 shrink-0 cursor-pointer">""</button>
+        <button type="button" data-pair="``" class="px-2 py-1 rounded bg-slate-200/70 dark:bg-ide-surface hover:bg-slate-300 dark:hover:bg-ide-hover text-amber-600 dark:text-amber-300 shrink-0 cursor-pointer">``</button>
+      </div>
+
+      <!-- Synchronized Line Numbers + Syntax Highlighting Editor -->
+      <div class="flex-1 flex min-h-0 relative overflow-hidden">
+        <!-- Line Numbers Gutter -->
+        <div id="line-numbers" class="w-12 shrink-0 py-4 pr-3 text-right font-mono text-slate-400 dark:text-slate-600 bg-slate-50/70 dark:bg-ide-panel/50 border-r border-slate-200/70 dark:border-ide-border/60 overflow-hidden select-none" style="font-size: 14px; line-height: 1.6;">
+          1
+        </div>
+
+        <!-- Overlay Editor Container -->
+        <div class="editor-container flex-1 h-full relative" id="editor-wrapper">
+          <pre id="code-backdrop" aria-hidden="true" class="editor-layer text-slate-800 dark:text-slate-200" style="font-size: 14px;"><code id="highlighted-code"></code></pre>
+          <textarea id="code-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-gramm="false" class="editor-layer" style="font-size: 14px;" placeholder="-- Write your Luau code here..."></textarea>
+          <!-- Hidden Mirror Div for Caret Pixel Coordinate Calculation -->
+          <div id="caret-mirror" aria-hidden="true" class="editor-layer pointer-events-none opacity-0 fixed top-0 left-0 -z-50"></div>
+
+          <!-- VS Code / Roblox Studio IntelliSense Auto-Complete & Docs Popup -->
+          <div id="intellisense-popup" class="hidden fixed z-50 flex flex-col sm:flex-row rounded-xl overflow-hidden bg-white dark:bg-[#141a29] border border-slate-200 dark:border-ide-border text-xs max-w-[94vw]">
+            <!-- Suggestions List -->
+            <div class="w-64 sm:w-72 max-h-56 overflow-y-auto divide-y divide-slate-100/60 dark:divide-ide-border/40" id="intellisense-list"></div>
+            <!-- Documentation & Signature Side Panel -->
+            <div id="intellisense-docs" class="w-64 sm:w-72 max-h-56 overflow-y-auto p-2.5 bg-slate-50/95 dark:bg-[#0f1420] border-t sm:border-t-0 sm:border-l border-slate-200 dark:border-ide-border flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span id="doc-kind-badge" class="text-[10px] font-mono uppercase font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-400">Function</span>
+                <span id="doc-return-type" class="text-[10px] font-mono text-slate-400">-> void</span>
+              </div>
+              <div id="doc-signature" class="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100 break-words leading-snug"></div>
+              <p id="doc-description" class="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed"></p>
+              <pre id="doc-snippet-preview" class="hidden mt-1 p-1.5 rounded bg-slate-200/70 dark:bg-ide-surface font-mono text-[10px] text-slate-700 dark:text-sky-300 overflow-x-auto"></pre>
+              <div class="mt-auto pt-1.5 border-t border-slate-200/70 dark:border-ide-border/60 flex items-center justify-between text-[10px] text-slate-400">
+                <span>Tap or <kbd class="px-1 rounded bg-slate-200 dark:bg-ide-surface">Tab/↵</kbd> Fill</span>
+                <span><kbd class="px-1 rounded bg-slate-200 dark:bg-ide-surface">Esc</kbd> Close</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Editor Status Bar -->
+      <footer class="h-7 shrink-0 bg-slate-100 dark:bg-ide-panel border-t border-slate-200 dark:border-ide-border px-3 flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
+        <div class="flex items-center gap-3">
+          <span class="flex items-center gap-1.5 text-sky-600 dark:text-sky-400 font-semibold">
+            <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+            <span id="status-filename">main.luau</span>
+          </span>
+          <span class="hidden sm:inline px-1.5 py-0.2 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">Luau Typecheck: Strict</span>
+        </div>
+        <div class="flex items-center gap-4">
+          <span id="status-cursor">Ln 1, Col 1</span>
+          <span class="hidden md:inline">Ctrl+Space: Suggest</span>
+          <span>Spaces: 4</span>
+        </div>
+      </footer>
+    </section>
+
+    <!-- DRAGGABLE SPLIT RESIZER -->
+    <div id="split-resizer" class="resizer-x hidden lg:block w-1.5 bg-slate-200 dark:bg-ide-border shrink-0 z-10" title="Drag to resize panes"></div>
+    <div id="split-resizer-mobile" class="resizer-y block lg:hidden h-1.5 bg-slate-200 dark:bg-ide-border shrink-0 z-10" title="Drag to resize panes"></div>
+
+    <!-- RIGHT / BOTTOM PANE: EXECUTION CONSOLE & DIAGNOSTICS -->
+    <section id="console-pane" class="flex flex-col min-w-0 min-h-0 bg-slate-50 dark:bg-ide-panel" style="flex: 1 1 42%;">
+      <!-- Console Header & Tabs -->
+      <div class="h-10 shrink-0 border-b border-slate-200 dark:border-ide-border px-3 flex items-center justify-between gap-2 bg-white dark:bg-ide-panel">
+        <div class="flex items-center gap-1">
+          <button id="tab-console" class="px-2.5 py-1 rounded-md text-xs font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center gap-1.5 cursor-pointer transition-colors">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
+            <span>Output</span>
+            <span id="console-count" class="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200 dark:bg-ide-surface text-slate-600 dark:text-slate-300">0</span>
+          </button>
+
+          <button id="tab-problems" class="px-2.5 py-1 rounded-md text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-ide-hover flex items-center gap-1.5 cursor-pointer transition-colors">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+            <span>Diagnostics</span>
+            <span id="problems-count" class="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200 dark:bg-ide-surface text-slate-600 dark:text-slate-300">0</span>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <span id="exec-time-badge" class="hidden text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">0.0ms</span>
+          <button id="btn-copy-output" title="Copy Console Output" class="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-ide-hover transition-colors cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          </button>
+          <button id="btn-clear-output" title="Clear Console" class="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+            <span class="hidden sm:inline">Clear</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Output Console View -->
+      <div id="view-console" class="flex-1 overflow-y-auto p-3 font-mono text-xs sm:text-[13px] space-y-1.5 select-text">
+        <div class="text-slate-400 dark:text-slate-500 italic py-2">
+          Ready. Click <span class="text-emerald-500 font-semibold">Run</span> or press <kbd class="px-1 py-0.5 rounded bg-slate-200 dark:bg-ide-surface text-slate-600 dark:text-slate-300">Ctrl+Enter</kbd> to execute Luau code.
+        </div>
+      </div>
+
+      <!-- Diagnostics / Problems View -->
+      <div id="view-problems" class="hidden flex-1 overflow-y-auto p-3 font-mono text-xs space-y-2 select-text">
+        <div class="text-slate-400 dark:text-slate-500 italic py-2">
+          No diagnostics run yet. Click <span class="text-sky-500 font-semibold">Check Types</span> to analyze Luau type annotations and syntax.
+        </div>
+      </div>
+
+      <!-- Console Footer -->
+      <div class="h-7 shrink-0 border-t border-slate-200 dark:border-ide-border px-3 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 bg-white dark:bg-ide-panel">
+        <div class="flex items-center gap-2">
+          <span id="vm-status-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          <span id="vm-status-text">Luau Transpiler + Lua 5.3 VM Ready</span>
+        </div>
+        <span class="hidden sm:inline font-mono text-[10px]">Globals: Vector3, Color3, CFrame, Instance, task, typeof</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- CUSTOM MODAL FOR NEW / RENAME FILE -->
+  <div id="file-modal" class="fixed inset-0 bg-black/60 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
+    <div class="bg-white dark:bg-ide-panel border border-slate-200 dark:border-ide-border rounded-xl shadow-2xl w-full max-w-sm p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="modal-title" class="font-semibold text-base">Create New Luau File</h3>
+        <button id="modal-close" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div>
+        <label for="modal-filename-input" class="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Filename (.luau extension added automatically)</label>
+        <input id="modal-filename-input" type="text" placeholder="e.g. player_controller.luau" class="w-full px-3 py-2 rounded-lg bg-slate-100 dark:bg-ide-surface border border-slate-300 dark:border-ide-border font-mono text-sm focus:outline-none focus:ring-2 focus:ring-sky-500" />
+        <p id="modal-error" class="text-xs text-rose-500 mt-1.5 hidden"></p>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="modal-cancel" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 dark:bg-ide-surface hover:bg-slate-200 dark:hover:bg-ide-hover cursor-pointer">Cancel</button>
+        <button id="modal-confirm" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-sky-600 hover:bg-sky-500 text-white cursor-pointer">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast" class="fixed bottom-10 right-5 bg-slate-900 dark:bg-ide-surface text-white border border-slate-700 dark:border-ide-border px-3.5 py-2 rounded-lg shadow-xl text-xs font-medium opacity-0 pointer-events-none transition-opacity duration-200 z-50 flex items-center gap-2">
+    <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+    <span id="toast-msg">Notification</span>
+  </div>
+
+  <!-- FALLBACK DIAGNOSTIC BANNER (ONLY SHOWN IF A RUNTIME SCRIPT ERROR OCCURS) -->
+  <div id="runtime-error-banner" class="hidden fixed top-14 left-1/2 -translate-x-1/2 z-50 max-w-xl w-[92vw] bg-rose-950/95 border border-rose-500/60 text-rose-100 px-4 py-2.5 rounded-xl shadow-2xl text-xs font-mono flex items-center justify-between gap-3">
+    <span id="runtime-error-text" class="truncate">Initialization error</span>
+    <button type="button" onclick="document.getElementById('runtime-error-banner').classList.add('hidden')" class="px-2 py-0.5 rounded bg-rose-800 hover:bg-rose-700 text-white shrink-0 cursor-pointer">Dismiss</button>
+  </div>
+
+  <script>
+    window.addEventListener('error', function (ev) {
+      try {
+        var banner = document.getElementById('runtime-error-banner');
+        var text = document.getElementById('runtime-error-text');
+        if (banner && text) {
+          text.textContent = 'IDE Script Error: ' + (ev.message || 'Unknown error');
+          banner.classList.remove('hidden');
+        }
+      } catch (_) {}
+    });
+
+    // ---------------------------------------------------------------------------
+    // 1. DOM REFERENCES & CORE EDITOR STATE
+    // ---------------------------------------------------------------------------
+    const codeTextarea = document.getElementById('code-textarea');
+    const codeBackdrop = document.getElementById('code-backdrop');
+    const highlightedCode = document.getElementById('highlighted-code');
+    const lineNumbers = document.getElementById('line-numbers');
+    const fileTabsContainer = document.getElementById('file-tabs');
+    const statusFilename = document.getElementById('status-filename');
+    const statusCursor = document.getElementById('status-cursor');
+    const viewConsole = document.getElementById('view-console');
+    const viewProblems = document.getElementById('view-problems');
+    const consoleCountBadge = document.getElementById('console-count');
+    const problemsCountBadge = document.getElementById('problems-count');
+    const execTimeBadge = document.getElementById('exec-time-badge');
+    const caretMirror = document.getElementById('caret-mirror');
+    const intellisensePopup = document.getElementById('intellisense-popup');
+    const intellisenseList = document.getElementById('intellisense-list');
+
+    const PAIRS = {
+      '(': ')',
+      '[': ']',
+      '{': '}',
+      '"': '"',
+      "'": "'",
+      '`': '`'
+    };
+
+    const PRESETS = {
+      welcome: {
+        activeFile: 'main.luau',
+        files: {
+          'main.luau': [
+            '--!strict',
+            '-- Welcome to Luau Studio!',
+            '-- Try typing Vector3., Color3., task., local function, or pressing Suggest',
+            '',
+            'local MathUtils = require("math_utils")',
+            '',
+            'type PlayerStats = {',
+            '    name: string,',
+            '    level: number,',
+            '    xp: number,',
+            '}',
+            '',
+            'local function calculateRank(stats: PlayerStats): string',
+            '    local score = MathUtils.clamp(stats.level * 120 + stats.xp, 0, 10000)',
+            '    if score >= 5000 then',
+            '        return "Mythic"',
+            '    elseif score >= 2000 then',
+            '        return "Diamond"',
+            '    else',
+            '        return "Challenger"',
+            '    end',
+            'end',
+            '',
+            'local player: PlayerStats = {',
+            '    name = "Aria",',
+            '    level = 24,',
+            '    xp = 850,',
+            '}',
+            '',
+            'local rank = calculateRank(player)',
+            'print(`Player {player.name} (Lv.{player.level}) -> Rank: {rank}`)',
+            '',
+            'local origin = Vector3.new(0, 10, 0)',
+            'local target = Vector3.new(30, 10, 40)',
+            'local distance = (target - origin).Magnitude',
+            'print(`Distance to target: {distance} studs`)',
+            ''
+          ].join('\n'),
+          'math_utils.luau': [
+            '--!strict',
+            '-- Reusable Luau Module required by main.luau',
+            '',
+            'local MathUtils = {}',
+            '',
+            'function MathUtils.clamp(value: number, minVal: number, maxVal: number): number',
+            '    if value < minVal then',
+            '        return minVal',
+            '    elseif value > maxVal then',
+            '        return maxVal',
+            '    end',
+            '    return value',
+            'end',
+            '',
+            'function MathUtils.lerp(a: number, b: number, alpha: number): number',
+            '    return a + (b - a) * alpha',
+            'end',
+            '',
+            'return MathUtils',
+            ''
+          ].join('\n')
+        }
+      },
+      types: {
+        activeFile: 'main.luau',
+        files: {
+          'main.luau': [
+            '--!strict',
+            '-- Typed Luau: Generics, Union Types & Type Aliases',
+            '',
+            'export type Result<T, E> = { ok: true, value: T } | { ok: false, error: E }',
+            '',
+            'local function wrapOk<T>(val: T): Result<T, string>',
+            '    return { ok = true, value = val }',
+            'end',
+            '',
+            'local function safeDivide(a: number, b: number): Result<number, string>',
+            '    if b == 0 then',
+            '        return { ok = false, error = "Division by zero" }',
+            '    end',
+            '    return wrapOk(a / b)',
+            'end',
+            '',
+            'local res = safeDivide(42, 6)',
+            'if res.ok then',
+            '    print(`Success! Value = {res.value}`)',
+            'else',
+            '    warn(`Error: {res.error}`)',
+            'end',
+            ''
+          ].join('\n')
+        }
+      },
+      strings_ops: {
+        activeFile: 'main.luau',
+        files: {
+          'main.luau': [
+            '--!strict',
+            '-- String Interpolation, Compound Operators & Continue',
+            '',
+            'local health: number = 100',
+            'local combo: string = "Hit"',
+            '',
+            'health -= 25',
+            'health += 10',
+            'combo ..= " x3!"',
+            '',
+            'print(`Status: {combo} | HP: {health}/100`)',
+            '',
+            'local sum = 0',
+            'for i = 1, 10 do',
+            '    if i % 2 == 0 then',
+            '        continue',
+            '    end',
+            '    sum += i',
+            'end',
+            'print(`Sum of odd numbers 1..10 = {sum}`)',
+            ''
+          ].join('\n')
+        }
+      },
+      iteration: {
+        activeFile: 'main.luau',
+        files: {
+          'main.luau': [
+            '--!strict',
+            '-- Generalized Table Iteration & Frozen Tables',
+            '',
+            'local inventory = table.freeze({',
+            '    Sword = 1,',
+            '    Shield = 2,',
+            '    Potion = 5,',
+            '})',
+            '',
+            'for item, count in inventory do',
+            '    print(`Item: {item} x{count}`)',
+            'end',
+            '',
+            'local scores = table.create(4, 100)',
+            'for idx, val in scores do',
+            '    print(`Slot #{idx}: {val} pts`)',
+            'end',
+            ''
+          ].join('\n')
+        }
+      },
+      coroutines: {
+        activeFile: 'main.luau',
+        files: {
+          'main.luau': [
+            '--!strict',
+            '-- Roblox Vector3, Color3, CFrame & Task Library',
+            '',
+            'local accent = Color3.fromRGB(56, 189, 248)',
+            'local startPos = Vector3.new(2, 4, 6)',
+            'local endPos = Vector3.new(10, 12, 14)',
+            'local midPos = startPos:Lerp(endPos, 0.5)',
+            '',
+            'print(`Color: {accent} | Midpoint: {midPos}`)',
+            'print(`Typeof midPos: {typeof(midPos)}`)',
+            '',
+            'task.spawn(function()',
+            '    print("Running inside task.spawn!")',
+            'end)',
+            ''
+          ].join('\n')
+        }
+      }
+    };
+
+    let workspaceFiles = JSON.parse(JSON.stringify(PRESETS.welcome.files));
+    let activeFile = PRESETS.welcome.activeFile;
+    let editorFontSize = 14;
+    let consoleLogs = [];
+    let modalMode = 'create';
+    let renameTarget = null;
+
+    // IntelliSense UI State
+    let acVisible = false;
+    let acItems = [];
+    let acSelectedIndex = 0;
+    let acReplaceStart = 0;
+    let acReplaceEnd = 0;
+
+    // ---------------------------------------------------------------------------
+    // 2. LUAU SYNTAX HIGHLIGHTING & SYNCHRONIZED OVERLAY
+    // ---------------------------------------------------------------------------
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
+    const LUAU_KEYWORDS = new Set([
+      'and', 'break', 'continue', 'do', 'else', 'elseif', 'end', 'for',
+      'function', 'if', 'in', 'local', 'not', 'or', 'repeat', 'return',
+      'then', 'until', 'while', 'export'
+    ]);
+
+    const LUAU_TYPE_KEYWORDS = new Set(['type', 'typeof']);
+    const LUAU_BOOLEANS = new Set(['true', 'false', 'nil']);
+    const LUAU_BUILTINS = new Set([
+      'print', 'warn', 'error', 'assert', 'require', 'pairs', 'ipairs', 'next',
+      'select', 'tonumber', 'tostring', 'setmetatable', 'getmetatable',
+      'rawget', 'rawset', 'rawequal', 'rawlen', 'pcall', 'xpcall',
+      'math', 'string', 'table', 'os', 'coroutine', 'buffer', 'bit32', 'debug', 'utf8',
+      'Vector3', 'Vector2', 'Color3', 'CFrame', 'UDim', 'UDim2', 'Rect',
+      'Instance', 'TweenInfo', 'Enum', 'task', 'game', 'workspace', 'script', '_G', 'shared'
+    ]);
+    const LUAU_PRIMITIVE_TYPES = new Set([
+      'number', 'string', 'boolean', 'any', 'unknown', 'never', 'void', 'thread', 'buffer', 'nil'
+    ]);
+
+    function highlightLuauCode(source) {
+      let out = '';
+      let i = 0;
+      const len = source.length;
+
+      while (i < len) {
+        const ch = source[i];
+        const next = source[i + 1];
+
+        // Multi-line block comment --[[ ... ]]
+        if (ch === '-' && next === '-' && source[i + 2] === '[' && source[i + 3] === '[') {
+          const endIdx = source.indexOf(']]', i + 4);
+          const sliceEnd = endIdx === -1 ? len : endIdx + 2;
+          out += '<span class="tok-comment">' + escapeHtml(source.slice(i, sliceEnd)) + '</span>';
+          i = sliceEnd;
+          continue;
+        }
+
+        // Single-line comment --
+        if (ch === '-' && next === '-') {
+          const nlIdx = source.indexOf('\n', i);
+          const sliceEnd = nlIdx === -1 ? len : nlIdx;
+          out += '<span class="tok-comment">' + escapeHtml(source.slice(i, sliceEnd)) + '</span>';
+          i = sliceEnd;
+          continue;
+        }
+
+        // Long string [[ ... ]]
+        if (ch === '[' && next === '[') {
+          const endIdx = source.indexOf(']]', i + 2);
+          const sliceEnd = endIdx === -1 ? len : endIdx + 2;
+          out += '<span class="tok-string">' + escapeHtml(source.slice(i, sliceEnd)) + '</span>';
+          i = sliceEnd;
+          continue;
+        }
+
+        // Quoted strings ("..." or '...')
+        if (ch === '"' || ch === "'") {
+          const quote = ch;
+          let j = i + 1;
+          while (j < len) {
+            if (source[j] === '\\') {
+              j += 2;
+              continue;
+            }
+            if (source[j] === quote || source[j] === '\n') {
+              if (source[j] === quote) j++;
+              break;
+            }
+            j++;
+          }
+          out += '<span class="tok-string">' + escapeHtml(source.slice(i, j)) + '</span>';
+          i = j;
+          continue;
+        }
+
+        // Backtick string interpolation (`...{expr}...`)
+        if (ch === '`') {
+          let j = i + 1;
+          let segStart = i;
+          let htmlSeg = '';
+          while (j < len) {
+            if (source[j] === '\\') {
+              j += 2;
+              continue;
+            }
+            if (source[j] === '{') {
+              htmlSeg += '<span class="tok-string">' + escapeHtml(source.slice(segStart, j)) + '</span>';
+              let braceDepth = 1;
+              let k = j + 1;
+              while (k < len && braceDepth > 0) {
+                if (source[k] === '{') braceDepth++;
+                else if (source[k] === '}') braceDepth--;
+                k++;
+              }
+              htmlSeg += '<span class="tok-interp">' + escapeHtml(source.slice(j, k)) + '</span>';
+              j = k;
+              segStart = j;
+              continue;
+            }
+            if (source[j] === '`') {
+              j++;
+              break;
+            }
+            j++;
+          }
+          htmlSeg += '<span class="tok-string">' + escapeHtml(source.slice(segStart, j)) + '</span>';
+          out += htmlSeg;
+          i = j;
+          continue;
+        }
+
+        // Numbers (hex, binary, decimal, underscore separators)
+        if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(next || ''))) {
+          const numMatch = source.slice(i).match(/^(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)/);
+          if (numMatch) {
+            out += '<span class="tok-number">' + escapeHtml(numMatch[0]) + '</span>';
+            i += numMatch[0].length;
+            continue;
+          }
+        }
+
+        // Identifiers & Keywords
+        if (/[a-zA-Z_]/.test(ch)) {
+          const idMatch = source.slice(i).match(/^[a-zA-Z_][a-zA-Z0-9_]*/);
+          const word = idMatch[0];
+          const prevNonSpace = source.slice(0, i).match(/([^\s])\s*$/);
+          const prevChar = prevNonSpace ? prevNonSpace[1] : '';
+          const afterWord = source.slice(i + word.length);
+
+          if (LUAU_KEYWORDS.has(word) && prevChar !== '.') {
+            out += '<span class="tok-keyword">' + word + '</span>';
+          } else if (LUAU_TYPE_KEYWORDS.has(word) && prevChar !== '.') {
+            out += '<span class="tok-type-kw">' + word + '</span>';
+          } else if (LUAU_BOOLEANS.has(word) && prevChar !== '.') {
+            out += '<span class="tok-boolean">' + word + '</span>';
+          } else if (prevChar === ':' && LUAU_PRIMITIVE_TYPES.has(word)) {
+            out += '<span class="tok-type">' + word + '</span>';
+          } else if (LUAU_BUILTINS.has(word) && prevChar !== '.') {
+            out += '<span class="tok-builtin">' + word + '</span>';
+          } else if (/^\s*\(/.test(afterWord)) {
+            out += '<span class="tok-func">' + word + '</span>';
+          } else {
+            out += escapeHtml(word);
+          }
+          i += word.length;
+          continue;
+        }
+
+        // Compound & Luau operators
+        const opMatch = source.slice(i).match(/^(?:\+=|-=|\*=|\/=|\/\/=|%=|\^=|\.\.=|->|::|==|~=|<=|>=|\.\.\.|\.\.|[+\-*/%^#=<>|&?:])/);
+        if (opMatch) {
+          out += '<span class="tok-operator">' + escapeHtml(opMatch[0]) + '</span>';
+          i += opMatch[0].length;
+          continue;
+        }
+
+        out += escapeHtml(ch);
+        i++;
+      }
+
+      if (source.endsWith('\n')) {
+        out += ' ';
+      }
+      return out;
+    }
+
+    function updateLineNumbers(text) {
+      const count = text.split('\n').length;
+      const arr = new Array(count);
+      for (let i = 0; i < count; i++) {
+        arr[i] = i + 1;
+      }
+      lineNumbers.textContent = arr.join('\n');
+    }
+
+    function updateCursorStatus() {
+      const pos = codeTextarea.selectionStart || 0;
+      const before = codeTextarea.value.slice(0, pos);
+      const lines = before.split('\n');
+      const ln = lines.length;
+      const col = lines[lines.length - 1].length + 1;
+      statusCursor.textContent = 'Ln ' + ln + ', Col ' + col;
+    }
+
+    function syncScroll() {
+      codeBackdrop.scrollTop = codeTextarea.scrollTop;
+      codeBackdrop.scrollLeft = codeTextarea.scrollLeft;
+      lineNumbers.scrollTop = codeTextarea.scrollTop;
+    }
+
+    function updateEditorDisplay() {
+      const text = codeTextarea.value;
+      workspaceFiles[activeFile] = text;
+      highlightedCode.innerHTML = highlightLuauCode(text);
+      codeTextarea.classList.add('hl-ready');
+      updateLineNumbers(text);
+      updateCursorStatus();
+    }
+
+    function renderFileTabs() {
+      fileTabsContainer.innerHTML = '';
+      const filenames = Object.keys(workspaceFiles);
+
+      filenames.forEach((fname) => {
+        const isActive = fname === activeFile;
+        const tab = document.createElement('div');
+        tab.className = isActive
+          ? 'group flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono font-semibold bg-white dark:bg-ide-surface text-sky-600 dark:text-sky-400 border border-slate-200 dark:border-ide-border shadow-2xs cursor-pointer shrink-0'
+          : 'group flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-mono text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-ide-hover cursor-pointer shrink-0';
+
+        const icon = document.createElement('span');
+        icon.className = 'w-2 h-2 rounded-full ' + (isActive ? 'bg-sky-500' : 'bg-slate-400/60');
+
+        const label = document.createElement('span');
+        label.textContent = fname;
+        label.title = 'Click to open, double-click to rename';
+
+        tab.appendChild(icon);
+        tab.appendChild(label);
+
+        tab.addEventListener('click', () => {
+          if (activeFile !== fname) {
+            activeFile = fname;
+            loadActiveFile();
+          }
+        });
+
+        tab.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          openFileModal('rename', fname);
+        });
+
+        if (filenames.length > 1) {
+          const closeBtn = document.createElement('button');
+          closeBtn.type = 'button';
+          closeBtn.innerHTML = '&times;';
+          closeBtn.title = 'Delete ' + fname;
+          closeBtn.className = 'ml-1 px-1 rounded hover:bg-rose-500/20 hover:text-rose-500 text-slate-400 opacity-70 group-hover:opacity-100 cursor-pointer';
+          closeBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            delete workspaceFiles[fname];
+            if (activeFile === fname) {
+              activeFile = Object.keys(workspaceFiles)[0];
+            }
+            loadActiveFile();
+            showToast('Deleted ' + fname);
+          });
+          tab.appendChild(closeBtn);
+        }
+
+        fileTabsContainer.appendChild(tab);
+      });
+    }
+
+    function loadActiveFile() {
+      if (!workspaceFiles[activeFile]) {
+        activeFile = Object.keys(workspaceFiles)[0];
+      }
+      statusFilename.textContent = activeFile;
+      codeTextarea.value = workspaceFiles[activeFile] || '';
+      renderFileTabs();
+      updateEditorDisplay();
+      syncScroll();
+    }
+
+    // ---------------------------------------------------------------------------
+    // 3. LUAU BLOCK TOKENIZER & NESTING DEPTH ANALYZER
+    // ---------------------------------------------------------------------------
+    function stripCommentsAndStrings(code) {
+      let out = '';
+      let i = 0;
+      const len = code.length;
+      while (i < len) {
+        const ch = code[i];
+        const next = code[i + 1];
+        if (ch === '-' && next === '-' && code[i + 2] === '[' && code[i + 3] === '[') {
+          const endIdx = code.indexOf(']]', i + 4);
+          const sliceEnd = endIdx === -1 ? len : endIdx + 2;
+          out += code.slice(i, sliceEnd).replace(/[^\n]/g, ' ');
+          i = sliceEnd;
+          continue;
+        }
+        if (ch === '-' && next === '-') {
+          const nlIdx = code.indexOf('\n', i);
+          const sliceEnd = nlIdx === -1 ? len : nlIdx;
+          out += ' '.repeat(sliceEnd - i);
+          i = sliceEnd;
+          continue;
+        }
+        if (ch === '[' && next === '[') {
+          const endIdx = code.indexOf(']]', i + 2);
+          const sliceEnd = endIdx === -1 ? len : endIdx + 2;
+          out += '""' + code.slice(i + 2, sliceEnd).replace(/[^\n]/g, ' ');
+          i = sliceEnd;
+          continue;
+        }
+        if (ch === '"' || ch === "'" || ch === '`') {
+          const q = ch;
+          let j = i + 1;
+          while (j < len) {
+            if (code[j] === '\\') { j += 2; continue; }
+            if (code[j] === q || code[j] === '\n') { if (code[j] === q) j++; break; }
+            j++;
+          }
+          out += '""';
+          i = j;
+          continue;
+        }
+        out += ch;
+        i++;
+      }
+      return out;
+    }
+
+    function tokenizeLuauBlocks(code) {
+      const clean = stripCommentsAndStrings(code);
+      const tokens = [];
+      let inForOrWhileHeader = false;
+      let ternaryDepth = 0;
+
+      const re = /\b(function|if|then|else|elseif|for|while|do|repeat|until|end)\b|[\{\}]/g;
+      let m;
+      while ((m = re.exec(clean)) !== null) {
+        const tok = m[0];
+        const idx = m.index;
+        const lineStart = clean.lastIndexOf('\n', idx - 1) + 1;
+        const beforeOnLine = clean.slice(lineStart, idx);
+
+        if (tok === 'function') {
+          tokens.push({ type: 'open', kind: 'function', closer: 'end', pos: idx });
+        } else if (tok === 'if') {
+          const isTernary = /(\b(?:return|=)\s*|\(\s*|,\s*)$/.test(beforeOnLine);
+          if (isTernary) {
+            ternaryDepth++;
+          } else {
+            tokens.push({ type: 'open', kind: 'if', closer: 'end', pos: idx });
+          }
+        } else if (tok === 'else') {
+          if (ternaryDepth > 0) {
+            ternaryDepth--;
+          }
+        } else if (tok === 'for' || tok === 'while') {
+          inForOrWhileHeader = true;
+          tokens.push({ type: 'open', kind: tok, closer: 'end', pos: idx });
+        } else if (tok === 'do') {
+          if (inForOrWhileHeader) {
+            inForOrWhileHeader = false;
+          } else {
+            tokens.push({ type: 'open', kind: 'do', closer: 'end', pos: idx });
+          }
+        } else if (tok === 'repeat') {
+          tokens.push({ type: 'open', kind: 'repeat', closer: 'until', pos: idx });
+        } else if (tok === 'end') {
+          tokens.push({ type: 'close', kind: 'end', closer: 'end', pos: idx });
+        } else if (tok === 'until') {
+          tokens.push({ type: 'close', kind: 'until', closer: 'until', pos: idx });
+        } else if (tok === '{') {
+          tokens.push({ type: 'open', kind: '{', closer: '}', pos: idx });
+        } else if (tok === '}') {
+          tokens.push({ type: 'close', kind: '}', closer: '}', pos: idx });
+        }
+      }
+      return tokens;
+    }
+
+    function getLuauBlockNestingDepth(codeBefore) {
+      const tokens = tokenizeLuauBlocks(codeBefore);
+      let depth = 0;
+      for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].type === 'open') depth++;
+        else if (tokens[i].type === 'close') depth = Math.max(0, depth - 1);
+      }
+      return depth;
+    }
+
+    // ---------------------------------------------------------------------------
+    // 4. VS CODE / ROBLOX STUDIO LUAU INTELLISENSE ENGINE (NO SNIPPETS)
+    // ---------------------------------------------------------------------------
+    const LUAU_API_CATALOG = {
+      keywords: [
+        { label: 'function', kind: 'Keyword', signature: 'function name(args)', detail: 'Defines a Luau function block.' },
+        { label: 'local', kind: 'Keyword', signature: 'local name: Type = value', detail: 'Declares a lexically scoped local variable or function.' },
+        { label: 'end', kind: 'Keyword', signature: 'end', detail: 'Closes a function, if, for, while, or do block.' },
+        { label: 'if', kind: 'Keyword', signature: 'if condition then', detail: 'Conditional branch statement or inline expression.' },
+        { label: 'then', kind: 'Keyword', signature: 'then', detail: 'Begins the body of an if or elseif conditional.' },
+        { label: 'else', kind: 'Keyword', signature: 'else', detail: 'Fallback branch for an if statement or expression.' },
+        { label: 'elseif', kind: 'Keyword', signature: 'elseif condition then', detail: 'Chained conditional branch inside an if statement.' },
+        { label: 'for', kind: 'Keyword', signature: 'for k, v in table do', detail: 'Numeric or generalized iterator loop.' },
+        { label: 'while', kind: 'Keyword', signature: 'while condition do', detail: 'Pre-condition loop.' },
+        { label: 'repeat', kind: 'Keyword', signature: 'repeat ... until condition', detail: 'Post-condition loop.' },
+        { label: 'until', kind: 'Keyword', signature: 'until condition', detail: 'Terminates a repeat loop when condition is truthy.' },
+        { label: 'do', kind: 'Keyword', signature: 'do ... end', detail: 'Creates an explicit lexical scope block or loop body.' },
+        { label: 'in', kind: 'Keyword', signature: 'in iterator', detail: 'Specifies the iterable in a generic for loop.' },
+        { label: 'return', kind: 'Keyword', signature: 'return value', detail: 'Returns values from the current function.' },
+        { label: 'break', kind: 'Keyword', signature: 'break', detail: 'Exits the innermost enclosing loop.' },
+        { label: 'continue', kind: 'Keyword', signature: 'continue', detail: 'Skips to the next iteration of the enclosing loop.' },
+        { label: 'and', kind: 'Keyword', signature: 'a and b', detail: 'Short-circuit logical AND operator.' },
+        { label: 'or', kind: 'Keyword', signature: 'a or b', detail: 'Short-circuit logical OR operator.' },
+        { label: 'not', kind: 'Keyword', signature: 'not value', detail: 'Logical negation operator.' },
+        { label: 'type', kind: 'Keyword', signature: 'type Name = TypeExpr', detail: 'Declares a local Luau type alias.' },
+        { label: 'export', kind: 'Keyword', signature: 'export type Name = TypeExpr', detail: 'Exports a Luau type alias for consumers requiring this module.' },
+        { label: 'true', kind: 'Keyword', signature: 'true: boolean', detail: 'Boolean true literal.' },
+        { label: 'false', kind: 'Keyword', signature: 'false: boolean', detail: 'Boolean false literal.' },
+        { label: 'nil', kind: 'Keyword', signature: 'nil', detail: 'Represents the absence of a value.' },
+        { label: 'self', kind: 'Keyword', signature: 'self', detail: 'Implicit receiver parameter in colon method definitions.' }
+      ],
+      types: [
+        { label: 'number', kind: 'Type', signature: 'number', detail: 'Double-precision 64-bit floating-point number.' },
+        { label: 'string', kind: 'Type', signature: 'string', detail: 'Immutable sequence of bytes/characters.' },
+        { label: 'boolean', kind: 'Type', signature: 'boolean', detail: 'Logical true or false value.' },
+        { label: 'any', kind: 'Type', signature: 'any', detail: 'Opts out of static type checking for a value.' },
+        { label: 'unknown', kind: 'Type', signature: 'unknown', detail: 'Type-safe top type requiring narrowing before use.' },
+        { label: 'never', kind: 'Type', signature: 'never', detail: 'Uninhabited bottom type for unreachable branches.' },
+        { label: 'void', kind: 'Type', signature: '()', detail: 'Empty return type for functions returning nothing.' },
+        { label: 'thread', kind: 'Type', signature: 'thread', detail: 'Luau coroutine handle.' },
+        { label: 'buffer', kind: 'Type', signature: 'buffer', detail: 'Mutable fixed-size binary byte buffer.' },
+        { label: 'Vector3', kind: 'Type', signature: 'Vector3', detail: 'Roblox 3D vector datatype.' },
+        { label: 'Vector2', kind: 'Type', signature: 'Vector2', detail: 'Roblox 2D vector datatype.' },
+        { label: 'Color3', kind: 'Type', signature: 'Color3', detail: 'Roblox RGB color datatype.' },
+        { label: 'CFrame', kind: 'Type', signature: 'CFrame', detail: 'Roblox 3D coordinate frame (position + rotation).' },
+        { label: 'Instance', kind: 'Type', signature: 'Instance', detail: 'Base class for all Roblox DataModel objects.' },
+        { label: 'TweenInfo', kind: 'Type', signature: 'TweenInfo', detail: 'Configuration parameters for TweenService.' },
+        { label: 'RBXScriptSignal', kind: 'Type', signature: 'RBXScriptSignal', detail: 'Roblox event signal supporting :Connect() and :Wait().' },
+        { label: 'RBXScriptConnection', kind: 'Type', signature: 'RBXScriptConnection', detail: 'Handle returned by signal:Connect().' }
+      ],
+      globals: [
+        { label: 'print', kind: 'Function', signature: 'print(...: any): ()', returnType: '()', detail: 'Prints formatted values to the output console.' },
+        { label: 'warn', kind: 'Function', signature: 'warn(...: any): ()', returnType: '()', detail: 'Emits a yellow warning message to the output console.' },
+        { label: 'error', kind: 'Function', signature: 'error(message: any, level: number?): never', returnType: 'never', detail: 'Terminates execution and raises a runtime error.' },
+        { label: 'assert', kind: 'Function', signature: 'assert<T>(value: T, message: string?): T', returnType: 'T', detail: 'Throws an error if value is false or nil, otherwise returns value.' },
+        { label: 'typeof', kind: 'Function', signature: 'typeof(value: any): string', returnType: 'string', detail: 'Returns the Luau or Roblox datatype name (e.g. "Vector3", "Color3").' },
+        { label: 'type', kind: 'Function', signature: 'type(value: any): string', returnType: 'string', detail: 'Returns the primitive Lua type name.' },
+        { label: 'require', kind: 'Function', signature: 'require(module: string | ModuleScript): any', returnType: 'any', detail: 'Loads and caches another .luau file in the workspace.' },
+        { label: 'pairs', kind: 'Function', signature: 'pairs<K, V>(t: { [K]: V })', returnType: 'iterator', detail: 'Returns key-value iterator for dictionaries.' },
+        { label: 'ipairs', kind: 'Function', signature: 'ipairs<V>(t: { V })', returnType: 'iterator', detail: 'Returns sequential index-value iterator for arrays.' },
+        { label: 'next', kind: 'Function', signature: 'next<K, V>(t: { [K]: V }, lastKey: K?): (K?, V?)', returnType: '(K?, V?)', detail: 'Returns the next key and value in a table.' },
+        { label: 'tonumber', kind: 'Function', signature: 'tonumber(e: any, base: number?): number?', returnType: 'number?', detail: 'Converts a string or value into a number.' },
+        { label: 'tostring', kind: 'Function', signature: 'tostring(v: any): string', returnType: 'string', detail: 'Converts any value into its string representation.' },
+        { label: 'setmetatable', kind: 'Function', signature: 'setmetatable<T, M>(t: T, mt: M): T', returnType: 'T', detail: 'Attaches a metatable to a table.' },
+        { label: 'getmetatable', kind: 'Function', signature: 'getmetatable(obj: any): any', returnType: 'any', detail: 'Returns the metatable of an object.' },
+        { label: 'pcall', kind: 'Function', signature: 'pcall(f: (...any) -> ...any, ...: any): (boolean, ...any)', returnType: '(boolean, ...any)', detail: 'Calls a function in protected mode.' },
+        { label: 'xpcall', kind: 'Function', signature: 'xpcall(f: (...any) -> ...any, err: (any) -> any, ...: any)', returnType: '(boolean, ...any)', detail: 'Calls a function in protected mode with a custom error handler.' },
+        { label: 'Vector3', kind: 'Library', signature: 'Vector3', returnType: 'Vector3', detail: 'Roblox 3D vector constructor and constants.' },
+        { label: 'Color3', kind: 'Library', signature: 'Color3', returnType: 'Color3', detail: 'Roblox RGB/HSV/Hex color constructor library.' },
+        { label: 'CFrame', kind: 'Library', signature: 'CFrame', returnType: 'CFrame', detail: 'Roblox 3D Coordinate Frame transformation library.' },
+        { label: 'Instance', kind: 'Library', signature: 'Instance', returnType: 'Instance', detail: 'Roblox Instance factory library.' },
+        { label: 'TweenInfo', kind: 'Library', signature: 'TweenInfo', returnType: 'TweenInfo', detail: 'TweenInfo constructor for animations.' },
+        { label: 'Enum', kind: 'Library', signature: 'Enum', returnType: 'Enums', detail: 'Roblox enumeration catalog.' },
+        { label: 'task', kind: 'Library', signature: 'task', returnType: 'task', detail: 'Roblox task scheduler library (spawn, defer, delay, wait, cancel).' },
+        { label: 'math', kind: 'Library', signature: 'math', returnType: 'math', detail: 'Luau math library (clamp, lerp, round, noise, sin, cos, etc.).' },
+        { label: 'string', kind: 'Library', signature: 'string', returnType: 'string', detail: 'Luau string manipulation library (format, split, match, gsub, etc.).' },
+        { label: 'table', kind: 'Library', signature: 'table', returnType: 'table', detail: 'Luau table library (insert, remove, freeze, clone, find, clear, create).' },
+        { label: 'os', kind: 'Library', signature: 'os', returnType: 'os', detail: 'Luau OS time and clock functions.' },
+        { label: 'coroutine', kind: 'Library', signature: 'coroutine', returnType: 'coroutine', detail: 'Luau coroutine concurrency primitives.' },
+        { label: 'buffer', kind: 'Library', signature: 'buffer', returnType: 'buffer', detail: 'Luau binary byte buffer manipulation library.' },
+        { label: 'bit32', kind: 'Library', signature: 'bit32', returnType: 'bit32', detail: 'Luau 32-bit bitwise operations library.' },
+        { label: 'debug', kind: 'Library', signature: 'debug', returnType: 'debug', detail: 'Luau debugging and profiling library.' },
+        { label: 'game', kind: 'Global', signature: 'game: DataModel', returnType: 'DataModel', detail: 'Root Roblox DataModel singleton.' },
+        { label: 'workspace', kind: 'Global', signature: 'workspace: Workspace', returnType: 'Workspace', detail: 'Active 3D Workspace service.' }
+      ],
+      members: {
+        Vector3: [
+          { label: 'new', kind: 'Constructor', signature: 'Vector3.new(x: number?, y: number?, z: number?): Vector3', returnType: 'Vector3', detail: 'Creates a new Vector3 from X, Y, Z components.' },
+          { label: 'zero', kind: 'Constant', signature: 'Vector3.zero: Vector3', returnType: 'Vector3', detail: 'Vector3(0, 0, 0).' },
+          { label: 'one', kind: 'Constant', signature: 'Vector3.one: Vector3', returnType: 'Vector3', detail: 'Vector3(1, 1, 1).' },
+          { label: 'xAxis', kind: 'Constant', signature: 'Vector3.xAxis: Vector3', returnType: 'Vector3', detail: 'Vector3(1, 0, 0).' },
+          { label: 'yAxis', kind: 'Constant', signature: 'Vector3.yAxis: Vector3', returnType: 'Vector3', detail: 'Vector3(0, 1, 0).' },
+          { label: 'zAxis', kind: 'Constant', signature: 'Vector3.zAxis: Vector3', returnType: 'Vector3', detail: 'Vector3(0, 0, 1).' }
+        ],
+        Vector3Instance: [
+          { label: 'X', kind: 'Property', signature: 'Vector3.X: number', returnType: 'number', detail: 'The X component of the vector.' },
+          { label: 'Y', kind: 'Property', signature: 'Vector3.Y: number', returnType: 'number', detail: 'The Y component of the vector.' },
+          { label: 'Z', kind: 'Property', signature: 'Vector3.Z: number', returnType: 'number', detail: 'The Z component of the vector.' },
+          { label: 'Magnitude', kind: 'Property', signature: 'Vector3.Magnitude: number', returnType: 'number', detail: 'The length of the vector.' },
+          { label: 'Unit', kind: 'Property', signature: 'Vector3.Unit: Vector3', returnType: 'Vector3', detail: 'Normalized unit vector with length 1.' },
+          { label: 'Lerp', kind: 'Method', signature: 'Vector3:Lerp(goal: Vector3, alpha: number): Vector3', returnType: 'Vector3', detail: 'Linearly interpolates toward goal by alpha.' },
+          { label: 'Dot', kind: 'Method', signature: 'Vector3:Dot(other: Vector3): number', returnType: 'number', detail: 'Returns the dot product of two vectors.' },
+          { label: 'Cross', kind: 'Method', signature: 'Vector3:Cross(other: Vector3): Vector3', returnType: 'Vector3', detail: 'Returns the cross product of two vectors.' },
+          { label: 'FuzzyEq', kind: 'Method', signature: 'Vector3:FuzzyEq(other: Vector3, epsilon: number?): boolean', returnType: 'boolean', detail: 'Returns true if vectors are approximately equal.' }
+        ],
+        Color3: [
+          { label: 'new', kind: 'Constructor', signature: 'Color3.new(r: number?, g: number?, b: number?): Color3', returnType: 'Color3', detail: 'Creates a Color3 from normalized 0..1 RGB components.' },
+          { label: 'fromRGB', kind: 'Constructor', signature: 'Color3.fromRGB(r: number, g: number, b: number): Color3', returnType: 'Color3', detail: 'Creates a Color3 from 0..255 RGB integers.' },
+          { label: 'fromHSV', kind: 'Constructor', signature: 'Color3.fromHSV(h: number, s: number, v: number): Color3', returnType: 'Color3', detail: 'Creates a Color3 from Hue, Saturation, Value (0..1).' },
+          { label: 'fromHex', kind: 'Constructor', signature: 'Color3.fromHex(hex: string): Color3', returnType: 'Color3', detail: 'Creates a Color3 from a hex string such as "#38bdf8".' }
+        ],
+        Color3Instance: [
+          { label: 'R', kind: 'Property', signature: 'Color3.R: number', returnType: 'number', detail: 'Red channel (0..1).' },
+          { label: 'G', kind: 'Property', signature: 'Color3.G: number', returnType: 'number', detail: 'Green channel (0..1).' },
+          { label: 'B', kind: 'Property', signature: 'Color3.B: number', returnType: 'number', detail: 'Blue channel (0..1).' },
+          { label: 'Lerp', kind: 'Method', signature: 'Color3:Lerp(goal: Color3, alpha: number): Color3', returnType: 'Color3', detail: 'Linearly interpolates between two colors.' },
+          { label: 'ToHex', kind: 'Method', signature: 'Color3:ToHex(): string', returnType: 'string', detail: 'Converts the Color3 to a 6-digit hex string.' }
+        ],
+        CFrame: [
+          { label: 'new', kind: 'Constructor', signature: 'CFrame.new(x: number?, y: number?, z: number?): CFrame', returnType: 'CFrame', detail: 'Creates a CFrame at position (x, y, z).' },
+          { label: 'Angles', kind: 'Constructor', signature: 'CFrame.Angles(rx: number, ry: number, rz: number): CFrame', returnType: 'CFrame', detail: 'Creates a rotated CFrame using Euler angles in radians.' },
+          { label: 'lookAt', kind: 'Constructor', signature: 'CFrame.lookAt(at: Vector3, lookAt: Vector3, up: Vector3?): CFrame', returnType: 'CFrame', detail: 'Creates a CFrame positioned at `at` facing `lookAt`.' },
+          { label: 'identity', kind: 'Constant', signature: 'CFrame.identity: CFrame', returnType: 'CFrame', detail: 'Identity CFrame at origin with zero rotation.' }
+        ],
+        Instance: [
+          { label: 'new', kind: 'Constructor', signature: 'Instance.new(className: string, parent: Instance?): Instance', returnType: 'Instance', detail: 'Instantiates a new Roblox Instance of the specified class.' }
+        ],
+        TweenInfo: [
+          { label: 'new', kind: 'Constructor', signature: 'TweenInfo.new(time: number?, style: EnumItem?, dir: EnumItem?): TweenInfo', returnType: 'TweenInfo', detail: 'Creates a new TweenInfo configuration.' }
+        ],
+        Enum: [
+          { label: 'EasingStyle', kind: 'Enum', signature: 'Enum.EasingStyle', returnType: 'Enum', detail: 'Easing styles for TweenService (Linear, Quad, Sine, Back, Bounce, Elastic).' },
+          { label: 'EasingDirection', kind: 'Enum', signature: 'Enum.EasingDirection', returnType: 'Enum', detail: 'Easing directions (In, Out, InOut).' },
+          { label: 'KeyCode', kind: 'Enum', signature: 'Enum.KeyCode', returnType: 'Enum', detail: 'Keyboard and gamepad input key codes.' },
+          { label: 'Material', kind: 'Enum', signature: 'Enum.Material', returnType: 'Enum', detail: 'BasePart surface materials (Plastic, Neon, SmoothPlastic, Glass, Metal).' },
+          { label: 'UserInputType', kind: 'Enum', signature: 'Enum.UserInputType', returnType: 'Enum', detail: 'Input device event types.' }
+        ],
+        task: [
+          { label: 'spawn', kind: 'Function', signature: 'task.spawn<A...>(f: (A...) -> ...any, ...: A...): thread', returnType: 'thread', detail: 'Resumes function or thread immediately on the task scheduler.' },
+          { label: 'defer', kind: 'Function', signature: 'task.defer<A...>(f: (A...) -> ...any, ...: A...): thread', returnType: 'thread', detail: 'Schedules function or thread to run at the next resumption point.' },
+          { label: 'delay', kind: 'Function', signature: 'task.delay<A...>(sec: number, f: (A...) -> ...any, ...: A...): thread', returnType: 'thread', detail: 'Schedules function or thread to run after `sec` seconds.' },
+          { label: 'wait', kind: 'Function', signature: 'task.wait(sec: number?): number', returnType: 'number', detail: 'Yields the current thread for `sec` seconds and returns elapsed time.' },
+          { label: 'cancel', kind: 'Function', signature: 'task.cancel(thread: thread): ()', returnType: '()', detail: 'Cancels a scheduled thread.' }
+        ],
+        math: [
+          { label: 'abs', kind: 'Function', signature: 'math.abs(x: number): number', returnType: 'number', detail: 'Returns the absolute value of x.' },
+          { label: 'clamp', kind: 'Function', signature: 'math.clamp(n: number, min: number, max: number): number', returnType: 'number', detail: 'Clamps n between min and max inclusive.' },
+          { label: 'floor', kind: 'Function', signature: 'math.floor(x: number): number', returnType: 'number', detail: 'Rounds x down to the nearest integer.' },
+          { label: 'ceil', kind: 'Function', signature: 'math.ceil(x: number): number', returnType: 'number', detail: 'Rounds x up to the nearest integer.' },
+          { label: 'round', kind: 'Function', signature: 'math.round(x: number): number', returnType: 'number', detail: 'Rounds x to the nearest integer.' },
+          { label: 'lerp', kind: 'Function', signature: 'math.lerp(a: number, b: number, t: number): number', returnType: 'number', detail: 'Linearly interpolates between a and b by t.' },
+          { label: 'max', kind: 'Function', signature: 'math.max(x: number, ...: number): number', returnType: 'number', detail: 'Returns the maximum value among arguments.' },
+          { label: 'min', kind: 'Function', signature: 'math.min(x: number, ...: number): number', returnType: 'number', detail: 'Returns the minimum value among arguments.' },
+          { label: 'random', kind: 'Function', signature: 'math.random(m: number?, n: number?): number', returnType: 'number', detail: 'Generates a pseudo-random number.' },
+          { label: 'sqrt', kind: 'Function', signature: 'math.sqrt(x: number): number', returnType: 'number', detail: 'Returns the square root of x.' },
+          { label: 'sin', kind: 'Function', signature: 'math.sin(x: number): number', returnType: 'number', detail: 'Returns sine of x (in radians).' },
+          { label: 'cos', kind: 'Function', signature: 'math.cos(x: number): number', returnType: 'number', detail: 'Returns cosine of x (in radians).' },
+          { label: 'rad', kind: 'Function', signature: 'math.rad(deg: number): number', returnType: 'number', detail: 'Converts degrees to radians.' },
+          { label: 'deg', kind: 'Function', signature: 'math.deg(rad: number): number', returnType: 'number', detail: 'Converts radians to degrees.' },
+          { label: 'noise', kind: 'Function', signature: 'math.noise(x: number, y: number?, z: number?): number', returnType: 'number', detail: 'Returns 3D Perlin noise value.' },
+          { label: 'pi', kind: 'Constant', signature: 'math.pi: number', returnType: 'number', detail: 'Ratio of a circle circumference to its diameter (~3.14159).' },
+          { label: 'huge', kind: 'Constant', signature: 'math.huge: number', returnType: 'number', detail: 'Floating-point positive infinity.' }
+        ],
+        string: [
+          { label: 'format', kind: 'Function', signature: 'string.format(fmt: string, ...: any): string', returnType: 'string', detail: 'Formats arguments according to printf-style format string.' },
+          { label: 'split', kind: 'Function', signature: 'string.split(s: string, separator: string?): { string }', returnType: '{ string }', detail: 'Splits a string into an array of substrings.' },
+          { label: 'sub', kind: 'Function', signature: 'string.sub(s: string, i: number, j: number?): string', returnType: 'string', detail: 'Extracts substring from index i to j.' },
+          { label: 'len', kind: 'Function', signature: 'string.len(s: string): number', returnType: 'number', detail: 'Returns byte length of string.' },
+          { label: 'lower', kind: 'Function', signature: 'string.lower(s: string): string', returnType: 'string', detail: 'Converts ASCII uppercase letters to lowercase.' },
+          { label: 'upper', kind: 'Function', signature: 'string.upper(s: string): string', returnType: 'string', detail: 'Converts ASCII lowercase letters to uppercase.' },
+          { label: 'find', kind: 'Function', signature: 'string.find(s: string, pattern: string, init: number?, plain: boolean?): (number?, number?)', returnType: '(number?, number?)', detail: 'Searches for pattern in string.' },
+          { label: 'match', kind: 'Function', signature: 'string.match(s: string, pattern: string, init: number?): ...string', returnType: '...string', detail: 'Extracts pattern captures from string.' },
+          { label: 'gsub', kind: 'Function', signature: 'string.gsub(s: string, pattern: string, repl: any, n: number?): (string, number)', returnType: '(string, number)', detail: 'Replaces pattern occurrences in string.' },
+          { label: 'rep', kind: 'Function', signature: 'string.rep(s: string, n: number): string', returnType: 'string', detail: 'Repeats string s `n` times.' }
+        ],
+        table: [
+          { label: 'insert', kind: 'Function', signature: 'table.insert<V>(t: { V }, value: V): ()', returnType: '()', detail: 'Appends or inserts an element into an array table.' },
+          { label: 'remove', kind: 'Function', signature: 'table.remove<V>(t: { V }, pos: number?): V?', returnType: 'V?', detail: 'Removes and returns element at position `pos`.' },
+          { label: 'find', kind: 'Function', signature: 'table.find<V>(t: { V }, value: V, init: number?): number?', returnType: 'number?', detail: 'Finds the first array index matching `value`.' },
+          { label: 'sort', kind: 'Function', signature: 'table.sort<V>(t: { V }, comp: ((V, V) -> boolean)?): ()', returnType: '()', detail: 'Sorts array elements in-place.' },
+          { label: 'concat', kind: 'Function', signature: 'table.concat(t: { string | number }, sep: string?, i: number?, j: number?): string', returnType: 'string', detail: 'Concatenates array elements with separator.' },
+          { label: 'freeze', kind: 'Function', signature: 'table.freeze<T>(t: T): T', returnType: 'T', detail: 'Makes a table read-only (frozen).' },
+          { label: 'isfrozen', kind: 'Function', signature: 'table.isfrozen(t: any): boolean', returnType: 'boolean', detail: 'Returns true if table is frozen.' },
+          { label: 'clone', kind: 'Function', signature: 'table.clone<T>(t: T): T', returnType: 'T', detail: 'Returns a shallow copy of table `t`.' },
+          { label: 'clear', kind: 'Function', signature: 'table.clear(t: { [any]: any }): ()', returnType: '()', detail: 'Clears all keys from table while preserving allocated capacity.' },
+          { label: 'create', kind: 'Function', signature: 'table.create<V>(count: number, value: V?): { V }', returnType: '{ V }', detail: 'Pre-allocates an array table of size `count`.' },
+          { label: 'unpack', kind: 'Function', signature: 'table.unpack<V>(t: { V }, i: number?, j: number?): ...V', returnType: '...V', detail: 'Returns array elements as multiple return values.' }
+        ],
+        os: [
+          { label: 'clock', kind: 'Function', signature: 'os.clock(): number', returnType: 'number', detail: 'High-resolution CPU time in seconds.' },
+          { label: 'time', kind: 'Function', signature: 'os.time(t: any?): number', returnType: 'number', detail: 'Current Unix timestamp in seconds.' },
+          { label: 'date', kind: 'Function', signature: 'os.date(format: string?, time: number?): string | table', returnType: 'string | table', detail: 'Formats date/time string or table.' },
+          { label: 'difftime', kind: 'Function', signature: 'os.difftime(t2: number, t1: number): number', returnType: 'number', detail: 'Difference in seconds between timestamps.' }
+        ],
+        coroutine: [
+          { label: 'create', kind: 'Function', signature: 'coroutine.create(f: (...any) -> ...any): thread', returnType: 'thread', detail: 'Creates a new coroutine thread.' },
+          { label: 'resume', kind: 'Function', signature: 'coroutine.resume(co: thread, ...: any): (boolean, ...any)', returnType: '(boolean, ...any)', detail: 'Starts or continues execution of a coroutine.' },
+          { label: 'yield', kind: 'Function', signature: 'coroutine.yield(...: any): ...any', returnType: '...any', detail: 'Suspends execution of the running coroutine.' },
+          { label: 'wrap', kind: 'Function', signature: 'coroutine.wrap(f: (...any) -> ...any): (...any) -> ...any', returnType: 'function', detail: 'Creates a coroutine and returns a wrapper function to resume it.' },
+          { label: 'status', kind: 'Function', signature: 'coroutine.status(co: thread): string', returnType: 'string', detail: 'Returns status ("running", "suspended", "normal", "dead").' }
+        ],
+        buffer: [
+          { label: 'create', kind: 'Function', signature: 'buffer.create(size: number): buffer', returnType: 'buffer', detail: 'Allocates a zero-initialized buffer of `size` bytes.' },
+          { label: 'len', kind: 'Function', signature: 'buffer.len(b: buffer): number', returnType: 'number', detail: 'Returns byte size of buffer.' },
+          { label: 'readu8', kind: 'Function', signature: 'buffer.readu8(b: buffer, offset: number): number', returnType: 'number', detail: 'Reads unsigned 8-bit integer at offset.' },
+          { label: 'writeu8', kind: 'Function', signature: 'buffer.writeu8(b: buffer, offset: number, value: number): ()', returnType: '()', detail: 'Writes unsigned 8-bit integer at offset.' },
+          { label: 'readf32', kind: 'Function', signature: 'buffer.readf32(b: buffer, offset: number): number', returnType: 'number', detail: 'Reads 32-bit float at offset.' },
+          { label: 'writef32', kind: 'Function', signature: 'buffer.writef32(b: buffer, offset: number, value: number): ()', returnType: '()', detail: 'Writes 32-bit float at offset.' }
+        ],
+        bit32: [
+          { label: 'band', kind: 'Function', signature: 'bit32.band(...: number): number', returnType: 'number', detail: 'Bitwise AND.' },
+          { label: 'bor', kind: 'Function', signature: 'bit32.bor(...: number): number', returnType: 'number', detail: 'Bitwise OR.' },
+          { label: 'bxor', kind: 'Function', signature: 'bit32.bxor(...: number): number', returnType: 'number', detail: 'Bitwise XOR.' },
+          { label: 'bnot', kind: 'Function', signature: 'bit32.bnot(x: number): number', returnType: 'number', detail: 'Bitwise NOT.' },
+          { label: 'lshift', kind: 'Function', signature: 'bit32.lshift(x: number, disp: number): number', returnType: 'number', detail: 'Logical left shift.' },
+          { label: 'rshift', kind: 'Function', signature: 'bit32.rshift(x: number, disp: number): number', returnType: 'number', detail: 'Logical right shift.' }
+        ],
+        debug: [
+          { label: 'traceback', kind: 'Function', signature: 'debug.traceback(message: string?, level: number?): string', returnType: 'string', detail: 'Returns formatted stack traceback string.' },
+          { label: 'profilebegin', kind: 'Function', signature: 'debug.profilebegin(label: string): ()', returnType: '()', detail: 'Opens a MicroProfiler scope label.' },
+          { label: 'profileend', kind: 'Function', signature: 'debug.profileend(): ()', returnType: '()', detail: 'Closes the active MicroProfiler scope.' }
+        ]
+      }
+    };
+
+    // Roblox DataModel (`game`), Services Catalog, and Service-Specific API Members
+    const ROBLOX_SERVICES_LIST = [
+      { label: 'ReplicatedStorage', kind: 'Service', signature: 'ReplicatedStorage', returnType: 'ReplicatedStorage', detail: 'Container for objects and ModuleScripts replicated between server and clients.' },
+      { label: 'ServerScriptService', kind: 'Service', signature: 'ServerScriptService', returnType: 'ServerScriptService', detail: 'Server-only container for server Scripts and server ModuleScripts.' },
+      { label: 'ServerStorage', kind: 'Service', signature: 'ServerStorage', returnType: 'ServerStorage', detail: 'Server-only storage container invisible to connected clients.' },
+      { label: 'Players', kind: 'Service', signature: 'Players', returnType: 'Players', detail: 'Manages connected Player instances, PlayerAdded/PlayerRemoving events, and character spawning.' },
+      { label: 'Workspace', kind: 'Service', signature: 'Workspace', returnType: 'Workspace', detail: 'Top-level 3D world container, physics simulation root, and spatial query service.' },
+      { label: 'RunService', kind: 'Service', signature: 'RunService', returnType: 'RunService', detail: 'Frame-by-frame simulation loop events (Heartbeat, RenderStepped, Stepped) and runtime context checks.' },
+      { label: 'TweenService', kind: 'Service', signature: 'TweenService', returnType: 'TweenService', detail: 'Creates smooth property animations (Tweens) on Roblox Instances.' },
+      { label: 'UserInputService', kind: 'Service', signature: 'UserInputService', returnType: 'UserInputService', detail: 'Detects and queries keyboard, mouse, touch, and gamepad input on the client.' },
+      { label: 'HttpService', kind: 'Service', signature: 'HttpService', returnType: 'HttpService', detail: 'Provides JSON encoding/decoding, GUID generation, and external HTTP requests.' },
+      { label: 'DataStoreService', kind: 'Service', signature: 'DataStoreService', returnType: 'DataStoreService', detail: 'Persistent cross-session key-value and ordered data storage for experiences.' },
+      { label: 'MarketplaceService', kind: 'Service', signature: 'MarketplaceService', returnType: 'MarketplaceService', detail: 'Handles Developer Products, Game Passes, and catalog asset purchases.' },
+      { label: 'Debris', kind: 'Service', signature: 'Debris', returnType: 'Debris', detail: 'Schedules non-yielding automatic Instance destruction after a lifetime.' },
+      { label: 'SoundService', kind: 'Service', signature: 'SoundService', returnType: 'SoundService', detail: 'Controls global audio playback, sound groups, and ambient reverb.' },
+      { label: 'Lighting', kind: 'Service', signature: 'Lighting', returnType: 'Lighting', detail: 'Controls environmental lighting, ClockTime, Fog, Atmosphere, and post-processing.' },
+      { label: 'StarterGui', kind: 'Service', signature: 'StarterGui', returnType: 'StarterGui', detail: 'Template container cloned into each PlayerGui and interface for SetCore/SetCoreGuiEnabled.' },
+      { label: 'StarterPack', kind: 'Service', signature: 'StarterPack', returnType: 'StarterPack', detail: 'Template container whose Tools are cloned into each player Backpack on spawn.' },
+      { label: 'StarterPlayer', kind: 'Service', signature: 'StarterPlayer', returnType: 'StarterPlayer', detail: 'Contains StarterPlayerScripts, StarterCharacterScripts, and default character settings.' },
+      { label: 'CollectionService', kind: 'Service', signature: 'CollectionService', returnType: 'CollectionService', detail: 'Manages instance tags for component-style entity grouping and queries.' },
+      { label: 'ContextActionService', kind: 'Service', signature: 'ContextActionService', returnType: 'ContextActionService', detail: 'Binds contextual actions to keyboard, gamepad, and mobile touch buttons.' },
+      { label: 'PathfindingService', kind: 'Service', signature: 'PathfindingService', returnType: 'PathfindingService', detail: 'Computes navigation mesh paths around 3D obstacles.' },
+      { label: 'PhysicsService', kind: 'Service', signature: 'PhysicsService', returnType: 'PhysicsService', detail: 'Configures collision groups and physical interaction rules between parts.' },
+      { label: 'TeleportService', kind: 'Service', signature: 'TeleportService', returnType: 'TeleportService', detail: 'Teleports players between places and reserved servers.' },
+      { label: 'TextChatService', kind: 'Service', signature: 'TextChatService', returnType: 'TextChatService', detail: 'Modern Roblox text chat channels, commands, and message filtering service.' },
+      { label: 'Chat', kind: 'Service', signature: 'Chat', returnType: 'Chat', detail: 'Legacy chat system and bubble chat configuration service.' },
+      { label: 'Teams', kind: 'Service', signature: 'Teams', returnType: 'Teams', detail: 'Container for Team objects used to organize players.' },
+      { label: 'ReplicatedFirst', kind: 'Service', signature: 'ReplicatedFirst', returnType: 'ReplicatedFirst', detail: 'Replicates contents to clients before any other service (ideal for custom loading screens).' },
+      { label: 'ProximityPromptService', kind: 'Service', signature: 'ProximityPromptService', returnType: 'ProximityPromptService', detail: 'Global events and settings for ProximityPrompt interactions.' },
+      { label: 'MemoryStoreService', kind: 'Service', signature: 'MemoryStoreService', returnType: 'MemoryStoreService', detail: 'High-throughput ephemeral in-memory queues and sorted maps across servers.' },
+      { label: 'MessagingService', kind: 'Service', signature: 'MessagingService', returnType: 'MessagingService', detail: 'Real-time cross-server publish/subscribe topic messaging.' },
+      { label: 'GuiService', kind: 'Service', signature: 'GuiService', returnType: 'GuiService', detail: 'Manages GUI inset, gamepad UI selection, and menu state.' },
+      { label: 'LocalizationService', kind: 'Service', signature: 'LocalizationService', returnType: 'LocalizationService', detail: 'Manages localization tables and player locale translators.' },
+      { label: 'SocialService', kind: 'Service', signature: 'SocialService', returnType: 'SocialService', detail: 'Handles experience invite prompts and social features.' },
+      { label: 'Stats', kind: 'Service', signature: 'Stats', returnType: 'Stats', detail: 'Exposes engine memory, network, and frame performance metrics.' },
+      { label: 'VRService', kind: 'Service', signature: 'VRService', returnType: 'VRService', detail: 'Virtual reality headset tracking and input service.' },
+      { label: 'VoiceChatService', kind: 'Service', signature: 'VoiceChatService', returnType: 'VoiceChatService', detail: 'Spatial voice chat availability and configuration service.' },
+      { label: 'CoreGui', kind: 'Service', signature: 'CoreGui', returnType: 'CoreGui', detail: 'Engine-protected container for core Roblox UI elements.' }
+    ];
+
+    const INSTANCE_BASE_MEMBERS = [
+      { label: 'Name', kind: 'Property', signature: 'Instance.Name: string', returnType: 'string', detail: 'Non-unique identifier name of the Instance.' },
+      { label: 'Parent', kind: 'Property', signature: 'Instance.Parent: Instance?', returnType: 'Instance?', detail: 'Hierarchical parent of the Instance in the DataModel.' },
+      { label: 'ClassName', kind: 'Property', signature: 'Instance.ClassName: string', returnType: 'string', detail: 'Read-only Roblox class name of the Instance.' },
+      { label: 'Archivable', kind: 'Property', signature: 'Instance.Archivable: boolean', returnType: 'boolean', detail: 'Determines whether the Instance can be cloned or saved.' },
+      { label: 'ChildAdded', kind: 'Event', signature: 'Instance.ChildAdded: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires when a direct child is parented to this Instance.' },
+      { label: 'ChildRemoved', kind: 'Event', signature: 'Instance.ChildRemoved: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires when a direct child is removed from this Instance.' },
+      { label: 'DescendantAdded', kind: 'Event', signature: 'Instance.DescendantAdded: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires when any descendant is added under this Instance.' },
+      { label: 'DescendantRemoving', kind: 'Event', signature: 'Instance.DescendantRemoving: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires immediately before any descendant is removed.' },
+      { label: 'Destroying', kind: 'Event', signature: 'Instance.Destroying: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires immediately before the Instance is destroyed via :Destroy().' },
+      { label: 'FindFirstChild', kind: 'Method', signature: 'Instance:FindFirstChild(name: string, recursive: boolean?): Instance?', returnType: 'Instance?', detail: 'Returns the first child matching `name`, or nil if none exists.' },
+      { label: 'FindFirstChildOfClass', kind: 'Method', signature: 'Instance:FindFirstChildOfClass(className: string): Instance?', returnType: 'Instance?', detail: 'Returns the first child whose ClassName equals `className`.' },
+      { label: 'FindFirstChildWhichIsA', kind: 'Method', signature: 'Instance:FindFirstChildWhichIsA(className: string, recursive: boolean?): Instance?', returnType: 'Instance?', detail: 'Returns the first child inheriting from `className` (IsA).' },
+      { label: 'FindFirstAncestor', kind: 'Method', signature: 'Instance:FindFirstAncestor(name: string): Instance?', returnType: 'Instance?', detail: 'Returns the first ancestor matching `name`.' },
+      { label: 'FindFirstAncestorOfClass', kind: 'Method', signature: 'Instance:FindFirstAncestorOfClass(className: string): Instance?', returnType: 'Instance?', detail: 'Returns the first ancestor with exact ClassName `className`.' },
+      { label: 'FindFirstAncestorWhichIsA', kind: 'Method', signature: 'Instance:FindFirstAncestorWhichIsA(className: string): Instance?', returnType: 'Instance?', detail: 'Returns the first ancestor inheriting from `className`.' },
+      { label: 'WaitForChild', kind: 'Method', signature: 'Instance:WaitForChild(name: string, timeOut: number?): Instance', returnType: 'Instance', detail: 'Yields the current thread until a child named `name` exists or `timeOut` elapses.' },
+      { label: 'GetChildren', kind: 'Method', signature: 'Instance:GetChildren(): { Instance }', returnType: '{ Instance }', detail: 'Returns an array containing all direct children of the Instance.' },
+      { label: 'GetDescendants', kind: 'Method', signature: 'Instance:GetDescendants(): { Instance }', returnType: '{ Instance }', detail: 'Returns an array containing all descendants of the Instance.' },
+      { label: 'IsA', kind: 'Method', signature: 'Instance:IsA(className: string): boolean', returnType: 'boolean', detail: 'Returns true if the Instance is or inherits from `className`.' },
+      { label: 'IsAncestorOf', kind: 'Method', signature: 'Instance:IsAncestorOf(descendant: Instance): boolean', returnType: 'boolean', detail: 'Returns true if this Instance is an ancestor of `descendant`.' },
+      { label: 'IsDescendantOf', kind: 'Method', signature: 'Instance:IsDescendantOf(ancestor: Instance): boolean', returnType: 'boolean', detail: 'Returns true if this Instance is a descendant of `ancestor`.' },
+      { label: 'Clone', kind: 'Method', signature: 'Instance:Clone(): Instance', returnType: 'Instance', detail: 'Creates a deep copy of the Instance and all Archivable descendants.' },
+      { label: 'Destroy', kind: 'Method', signature: 'Instance:Destroy(): ()', returnType: '()', detail: 'Sets Parent to nil, locks Parent, disconnects connections, and destroys children.' },
+      { label: 'ClearAllChildren', kind: 'Method', signature: 'Instance:ClearAllChildren(): ()', returnType: '()', detail: 'Destroys all direct children of the Instance.' },
+      { label: 'GetAttribute', kind: 'Method', signature: 'Instance:GetAttribute(attribute: string): any', returnType: 'any', detail: 'Returns the value assigned to the given attribute name.' },
+      { label: 'SetAttribute', kind: 'Method', signature: 'Instance:SetAttribute(attribute: string, value: any): ()', returnType: '()', detail: 'Sets an attribute value on the Instance.' },
+      { label: 'GetAttributes', kind: 'Method', signature: 'Instance:GetAttributes(): { [string]: any }', returnType: '{ [string]: any }', detail: 'Returns a dictionary of all attributes on the Instance.' },
+      { label: 'GetAttributeChangedSignal', kind: 'Method', signature: 'Instance:GetAttributeChangedSignal(attribute: string): RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Returns a signal that fires whenever the specified attribute changes.' },
+      { label: 'GetPropertyChangedSignal', kind: 'Method', signature: 'Instance:GetPropertyChangedSignal(property: string): RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Returns a signal that fires whenever the specified property changes.' }
+    ];
+
+    const ROBLOX_SERVICE_MEMBERS = {
+      DataModel: [
+        { label: 'GetService', kind: 'Method', signature: 'game:GetService(className: string): Instance', returnType: 'Instance', detail: 'Returns the singleton service specified by `className`, creating it if necessary.' },
+        { label: 'FindService', kind: 'Method', signature: 'game:FindService(className: string): Instance?', returnType: 'Instance?', detail: 'Returns the service specified by `className` if it already exists, or nil.' },
+        { label: 'BindToClose', kind: 'Method', signature: 'game:BindToClose(callback: () -> ()): ()', returnType: '()', detail: 'Binds a function to run before the server shuts down (up to 30 seconds).' },
+        { label: 'IsLoaded', kind: 'Method', signature: 'game:IsLoaded(): boolean', returnType: 'boolean', detail: 'Returns true once all initial replicated instances have finished loading on the client.' },
+        { label: 'Loaded', kind: 'Event', signature: 'game.Loaded: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires on the client once the initial game snapshot has finished replicating.' },
+        { label: 'PlaceId', kind: 'Property', signature: 'game.PlaceId: number', returnType: 'number', detail: 'ID of the current Roblox place.' },
+        { label: 'GameId', kind: 'Property', signature: 'game.GameId: number', returnType: 'number', detail: 'Universe ID of the current Roblox experience.' },
+        { label: 'JobId', kind: 'Property', signature: 'game.JobId: string', returnType: 'string', detail: 'Unique GUID identifying the active server instance.' },
+        { label: 'CreatorId', kind: 'Property', signature: 'game.CreatorId: number', returnType: 'number', detail: 'UserId or GroupId of the experience creator.' },
+        { label: 'CreatorType', kind: 'Property', signature: 'game.CreatorType: Enum.CreatorType', returnType: 'Enum.CreatorType', detail: 'Indicates whether the experience is owned by a User or Group.' },
+        ...ROBLOX_SERVICES_LIST.map((svc) => ({
+          label: svc.label,
+          kind: 'Property',
+          signature: `game.${svc.label}: ${svc.label}`,
+          returnType: svc.label,
+          detail: svc.detail
+        })),
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      Workspace: [
+        { label: 'CurrentCamera', kind: 'Property', signature: 'workspace.CurrentCamera: Camera?', returnType: 'Camera?', detail: 'The active Camera rendering the 3D scene on the client.' },
+        { label: 'Gravity', kind: 'Property', signature: 'workspace.Gravity: number', returnType: 'number', detail: 'Acceleration due to gravity in studs/s² (default 196.2).' },
+        { label: 'DistributedGameTime', kind: 'Property', signature: 'workspace.DistributedGameTime: number', returnType: 'number', detail: 'Elapsed simulation time in seconds.' },
+        { label: 'FallenPartsDestroyHeight', kind: 'Property', signature: 'workspace.FallenPartsDestroyHeight: number', returnType: 'number', detail: 'Y-coordinate threshold below which unanchored parts are destroyed.' },
+        { label: 'Terrain', kind: 'Property', signature: 'workspace.Terrain: Terrain', returnType: 'Terrain', detail: 'Smooth voxel Terrain object in Workspace.' },
+        { label: 'Raycast', kind: 'Method', signature: 'workspace:Raycast(origin: Vector3, direction: Vector3, raycastParams: RaycastParams?): RaycastResult?', returnType: 'RaycastResult?', detail: 'Casts a ray in 3D space and returns hit Instance, Position, Normal, and Material.' },
+        { label: 'Blockcast', kind: 'Method', signature: 'workspace:Blockcast(cframe: CFrame, size: Vector3, direction: Vector3, params: RaycastParams?): RaycastResult?', returnType: 'RaycastResult?', detail: 'Sweeps an oriented bounding box along `direction`.' },
+        { label: 'Spherecast', kind: 'Method', signature: 'workspace:Spherecast(position: Vector3, radius: number, direction: Vector3, params: RaycastParams?): RaycastResult?', returnType: 'RaycastResult?', detail: 'Sweeps a sphere along `direction`.' },
+        { label: 'GetPartBoundsInBox', kind: 'Method', signature: 'workspace:GetPartBoundsInBox(cframe: CFrame, size: Vector3, overlapParams: OverlapParams?): { BasePart }', returnType: '{ BasePart }', detail: 'Returns all BaseParts overlapping the oriented box.' },
+        { label: 'GetPartBoundsInRadius', kind: 'Method', signature: 'workspace:GetPartBoundsInRadius(position: Vector3, radius: number, overlapParams: OverlapParams?): { BasePart }', returnType: '{ BasePart }', detail: 'Returns all BaseParts within `radius` studs of `position`.' },
+        { label: 'GetPartsInPart', kind: 'Method', signature: 'workspace:GetPartsInPart(part: BasePart, overlapParams: OverlapParams?): { BasePart }', returnType: '{ BasePart }', detail: 'Returns all BaseParts intersecting `part`.' },
+        { label: 'GetServerTimeNow', kind: 'Method', signature: 'workspace:GetServerTimeNow(): number', returnType: 'number', detail: 'Returns synchronized server Unix timestamp with sub-millisecond precision.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      Players: [
+        { label: 'LocalPlayer', kind: 'Property', signature: 'Players.LocalPlayer: Player?', returnType: 'Player?', detail: 'The Player instance running the LocalScript on a client (nil on server).' },
+        { label: 'MaxPlayers', kind: 'Property', signature: 'Players.MaxPlayers: number', returnType: 'number', detail: 'Maximum number of players allowed in the server.' },
+        { label: 'CharacterAutoLoads', kind: 'Property', signature: 'Players.CharacterAutoLoads: boolean', returnType: 'boolean', detail: 'Whether player characters spawn automatically on join and death.' },
+        { label: 'RespawnTime', kind: 'Property', signature: 'Players.RespawnTime: number', returnType: 'number', detail: 'Delay in seconds before a player respawns.' },
+        { label: 'PlayerAdded', kind: 'Event', signature: 'Players.PlayerAdded: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires with `(player: Player)` when a player joins the server.' },
+        { label: 'PlayerRemoving', kind: 'Event', signature: 'Players.PlayerRemoving: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires with `(player: Player)` right before a player leaves the server.' },
+        { label: 'GetPlayers', kind: 'Method', signature: 'Players:GetPlayers(): { Player }', returnType: '{ Player }', detail: 'Returns an array of all currently connected Player instances.' },
+        { label: 'GetPlayerFromCharacter', kind: 'Method', signature: 'Players:GetPlayerFromCharacter(character: Model): Player?', returnType: 'Player?', detail: 'Returns the Player associated with `character`, or nil.' },
+        { label: 'GetPlayerByUserId', kind: 'Method', signature: 'Players:GetPlayerByUserId(userId: number): Player?', returnType: 'Player?', detail: 'Returns the connected Player with matching `userId`, or nil.' },
+        { label: 'GetUserIdFromNameAsync', kind: 'Method', signature: 'Players:GetUserIdFromNameAsync(userName: string): number', returnType: 'number', detail: 'Yielding web call returning the UserId for `userName`.' },
+        { label: 'GetNameFromUserIdAsync', kind: 'Method', signature: 'Players:GetNameFromUserIdAsync(userId: number): string', returnType: 'string', detail: 'Yielding web call returning the username for `userId`.' },
+        { label: 'CreateHumanoidModelFromUserId', kind: 'Method', signature: 'Players:CreateHumanoidModelFromUserId(userId: number): Model', returnType: 'Model', detail: 'Creates a character rig wearing the avatar of `userId`.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      RunService: [
+        { label: 'Heartbeat', kind: 'Event', signature: 'RunService.Heartbeat: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires every frame after physics simulation with `(deltaTime: number)`.' },
+        { label: 'RenderStepped', kind: 'Event', signature: 'RunService.RenderStepped: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Client-only event firing every frame prior to rendering with `(deltaTime: number)`.' },
+        { label: 'Stepped', kind: 'Event', signature: 'RunService.Stepped: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires every frame prior to physics simulation with `(time: number, deltaTime: number)`.' },
+        { label: 'PreRender', kind: 'Event', signature: 'RunService.PreRender: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Client-only event firing before frame render.' },
+        { label: 'PostSimulation', kind: 'Event', signature: 'RunService.PostSimulation: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires after physics step completes.' },
+        { label: 'IsClient', kind: 'Method', signature: 'RunService:IsClient(): boolean', returnType: 'boolean', detail: 'Returns true if code is executing on a client.' },
+        { label: 'IsServer', kind: 'Method', signature: 'RunService:IsServer(): boolean', returnType: 'boolean', detail: 'Returns true if code is executing on the server.' },
+        { label: 'IsStudio', kind: 'Method', signature: 'RunService:IsStudio(): boolean', returnType: 'boolean', detail: 'Returns true if running inside Roblox Studio.' },
+        { label: 'IsRunning', kind: 'Method', signature: 'RunService:IsRunning(): boolean', returnType: 'boolean', detail: 'Returns true if the game simulation is actively running.' },
+        { label: 'BindToRenderStep', kind: 'Method', signature: 'RunService:BindToRenderStep(name: string, priority: number, function: (dt: number) -> ()): ()', returnType: '()', detail: 'Binds a callback to run at a specific priority before each render frame.' },
+        { label: 'UnbindFromRenderStep', kind: 'Method', signature: 'RunService:UnbindFromRenderStep(name: string): ()', returnType: '()', detail: 'Unbinds a previously bound RenderStep callback.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      TweenService: [
+        { label: 'Create', kind: 'Method', signature: 'TweenService:Create(instance: Instance, tweenInfo: TweenInfo, propertyTable: { [string]: any }): Tween', returnType: 'Tween', detail: 'Creates a new Tween animating `instance` properties according to `tweenInfo`.' },
+        { label: 'GetValue', kind: 'Method', signature: 'TweenService:GetValue(alpha: number, easingStyle: Enum.EasingStyle, easingDirection: Enum.EasingDirection): number', returnType: 'number', detail: 'Computes eased alpha value for custom interpolations.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      UserInputService: [
+        { label: 'InputBegan', kind: 'Event', signature: 'UserInputService.InputBegan: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires with `(input: InputObject, gameProcessedEvent: boolean)` when input starts.' },
+        { label: 'InputEnded', kind: 'Event', signature: 'UserInputService.InputEnded: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires with `(input: InputObject, gameProcessedEvent: boolean)` when input ends.' },
+        { label: 'InputChanged', kind: 'Event', signature: 'UserInputService.InputChanged: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires when mouse movement, scroll wheel, or thumbstick position changes.' },
+        { label: 'TouchTap', kind: 'Event', signature: 'UserInputService.TouchTap: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires on touchscreen tap gestures.' },
+        { label: 'MouseBehavior', kind: 'Property', signature: 'UserInputService.MouseBehavior: Enum.MouseBehavior', returnType: 'Enum.MouseBehavior', detail: 'Controls cursor locking (Default, LockCenter, LockCurrentPosition).' },
+        { label: 'MouseIconEnabled', kind: 'Property', signature: 'UserInputService.MouseIconEnabled: boolean', returnType: 'boolean', detail: 'Shows or hides the mouse cursor icon.' },
+        { label: 'TouchEnabled', kind: 'Property', signature: 'UserInputService.TouchEnabled: boolean', returnType: 'boolean', detail: 'True if the device has a touchscreen.' },
+        { label: 'KeyboardEnabled', kind: 'Property', signature: 'UserInputService.KeyboardEnabled: boolean', returnType: 'boolean', detail: 'True if a physical keyboard is available.' },
+        { label: 'GamepadEnabled', kind: 'Property', signature: 'UserInputService.GamepadEnabled: boolean', returnType: 'boolean', detail: 'True if a gamepad controller is connected.' },
+        { label: 'IsKeyDown', kind: 'Method', signature: 'UserInputService:IsKeyDown(keyCode: Enum.KeyCode): boolean', returnType: 'boolean', detail: 'Returns true while `keyCode` is held down.' },
+        { label: 'IsMouseButtonPressed', kind: 'Method', signature: 'UserInputService:IsMouseButtonPressed(mouseButton: Enum.UserInputType): boolean', returnType: 'boolean', detail: 'Returns true while the specified mouse button is held down.' },
+        { label: 'GetMouseLocation', kind: 'Method', signature: 'UserInputService:GetMouseLocation(): Vector2', returnType: 'Vector2', detail: 'Returns the 2D screen coordinates of the mouse cursor.' },
+        { label: 'GetKeysPressed', kind: 'Method', signature: 'UserInputService:GetKeysPressed(): { InputObject }', returnType: '{ InputObject }', detail: 'Returns an array of InputObjects for all keys currently pressed.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      DataStoreService: [
+        { label: 'GetDataStore', kind: 'Method', signature: 'DataStoreService:GetDataStore(name: string, scope: string?, options: DataStoreOptions?): GlobalDataStore', returnType: 'GlobalDataStore', detail: 'Retrieves a standard GlobalDataStore by name and optional scope.' },
+        { label: 'GetOrderedDataStore', kind: 'Method', signature: 'DataStoreService:GetOrderedDataStore(name: string, scope: string?): OrderedDataStore', returnType: 'OrderedDataStore', detail: 'Retrieves an OrderedDataStore for sorted leaderboards.' },
+        { label: 'GetGlobalDataStore', kind: 'Method', signature: 'DataStoreService:GetGlobalDataStore(): GlobalDataStore', returnType: 'GlobalDataStore', detail: 'Returns the default global DataStore.' },
+        { label: 'GetRequestBudgetForRequestType', kind: 'Method', signature: 'DataStoreService:GetRequestBudgetForRequestType(requestType: Enum.DataStoreRequestType): number', returnType: 'number', detail: 'Returns remaining DataStore request budget for the current minute.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      HttpService: [
+        { label: 'HttpEnabled', kind: 'Property', signature: 'HttpService.HttpEnabled: boolean', returnType: 'boolean', detail: 'True if external HTTP requests are enabled in Game Settings.' },
+        { label: 'JSONEncode', kind: 'Method', signature: 'HttpService:JSONEncode(input: any): string', returnType: 'string', detail: 'Serializes a Luau table, string, number, or boolean into a JSON string.' },
+        { label: 'JSONDecode', kind: 'Method', signature: 'HttpService:JSONDecode(input: string): any', returnType: 'any', detail: 'Parses a JSON string into a Luau value or table.' },
+        { label: 'GenerateGUID', kind: 'Method', signature: 'HttpService:GenerateGUID(wrapInCurlyBraces: boolean?): string', returnType: 'string', detail: 'Generates a globally unique RFC 4122 UUID/GUID string.' },
+        { label: 'GetAsync', kind: 'Method', signature: 'HttpService:GetAsync(url: string, nocache: boolean?, headers: any?): string', returnType: 'string', detail: 'Sends an HTTP GET request and returns the response body.' },
+        { label: 'PostAsync', kind: 'Method', signature: 'HttpService:PostAsync(url: string, data: string, contentType: Enum.HttpContentType?, compress: boolean?, headers: any?): string', returnType: 'string', detail: 'Sends an HTTP POST request with payload `data`.' },
+        { label: 'RequestAsync', kind: 'Method', signature: 'HttpService:RequestAsync(requestOptions: { [string]: any }): { [string]: any }', returnType: '{ [string]: any }', detail: 'Sends a customizable HTTP request (GET, POST, PUT, PATCH, DELETE).' },
+        { label: 'UrlEncode', kind: 'Method', signature: 'HttpService:UrlEncode(input: string): string', returnType: 'string', detail: 'Percent-encodes a string for safe inclusion in URLs.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      Debris: [
+        { label: 'AddItem', kind: 'Method', signature: 'Debris:AddItem(item: Instance, lifetime: number?): ()', returnType: '()', detail: 'Schedules `item` to be destroyed after `lifetime` seconds (default 10) without yielding.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      CollectionService: [
+        { label: 'AddTag', kind: 'Method', signature: 'CollectionService:AddTag(instance: Instance, tag: string): ()', returnType: '()', detail: 'Applies `tag` to `instance`.' },
+        { label: 'RemoveTag', kind: 'Method', signature: 'CollectionService:RemoveTag(instance: Instance, tag: string): ()', returnType: '()', detail: 'Removes `tag` from `instance`.' },
+        { label: 'HasTag', kind: 'Method', signature: 'CollectionService:HasTag(instance: Instance, tag: string): boolean', returnType: 'boolean', detail: 'Returns true if `instance` currently has `tag`.' },
+        { label: 'GetTagged', kind: 'Method', signature: 'CollectionService:GetTagged(tag: string): { Instance }', returnType: '{ Instance }', detail: 'Returns an array of all Instances in the DataModel with `tag`.' },
+        { label: 'GetTags', kind: 'Method', signature: 'CollectionService:GetTags(instance: Instance): { string }', returnType: '{ string }', detail: 'Returns an array of all tags applied to `instance`.' },
+        { label: 'GetInstanceAddedSignal', kind: 'Method', signature: 'CollectionService:GetInstanceAddedSignal(tag: string): RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires when `tag` is added to an Instance in the DataModel.' },
+        { label: 'GetInstanceRemovedSignal', kind: 'Method', signature: 'CollectionService:GetInstanceRemovedSignal(tag: string): RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires when `tag` is removed from an Instance.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      MarketplaceService: [
+        { label: 'ProcessReceipt', kind: 'Property', signature: 'MarketplaceService.ProcessReceipt: (receiptInfo: { [string]: any }) -> Enum.ProductPurchaseDecision', returnType: 'callback', detail: 'Server callback responsible for granting Developer Product purchases.' },
+        { label: 'PromptProductPurchase', kind: 'Method', signature: 'MarketplaceService:PromptProductPurchase(player: Player, productId: number): ()', returnType: '()', detail: 'Prompts `player` to purchase a Developer Product.' },
+        { label: 'PromptGamePassPurchase', kind: 'Method', signature: 'MarketplaceService:PromptGamePassPurchase(player: Player, gamePassId: number): ()', returnType: '()', detail: 'Prompts `player` to purchase a Game Pass.' },
+        { label: 'UserOwnsGamePassAsync', kind: 'Method', signature: 'MarketplaceService:UserOwnsGamePassAsync(userId: number, gamePassId: number): boolean', returnType: 'boolean', detail: 'Returns true if `userId` owns the specified Game Pass.' },
+        { label: 'GetProductInfo', kind: 'Method', signature: 'MarketplaceService:GetProductInfo(assetId: number, infoType: Enum.InfoType?): { [string]: any }', returnType: '{ [string]: any }', detail: 'Returns metadata table (Name, PriceInRobux, Description) for an asset or product.' },
+        { label: 'PromptGamePassPurchaseFinished', kind: 'Event', signature: 'MarketplaceService.PromptGamePassPurchaseFinished: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires when a Game Pass purchase prompt closes.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      Lighting: [
+        { label: 'ClockTime', kind: 'Property', signature: 'Lighting.ClockTime: number', returnType: 'number', detail: 'Time of day in hours (0..24).' },
+        { label: 'Brightness', kind: 'Property', signature: 'Lighting.Brightness: number', returnType: 'number', detail: 'Intensity of sunlight/moonlight illumination.' },
+        { label: 'Ambient', kind: 'Property', signature: 'Lighting.Ambient: Color3', returnType: 'Color3', detail: 'Indoor ambient lighting color.' },
+        { label: 'OutdoorAmbient', kind: 'Property', signature: 'Lighting.OutdoorAmbient: Color3', returnType: 'Color3', detail: 'Outdoor sky ambient lighting color.' },
+        { label: 'FogEnd', kind: 'Property', signature: 'Lighting.FogEnd: number', returnType: 'number', detail: 'Distance in studs at which fog becomes completely opaque.' },
+        { label: 'GetMinutesAfterMidnight', kind: 'Method', signature: 'Lighting:GetMinutesAfterMidnight(): number', returnType: 'number', detail: 'Returns current time of day in minutes since midnight.' },
+        { label: 'SetMinutesAfterMidnight', kind: 'Method', signature: 'Lighting:SetMinutesAfterMidnight(minutes: number): ()', returnType: '()', detail: 'Sets time of day in minutes since midnight.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      SoundService: [
+        { label: 'RespectFilteringEnabled', kind: 'Property', signature: 'SoundService.RespectFilteringEnabled: boolean', returnType: 'boolean', detail: 'Prevents client-initiated sound playback from replicating to other clients.' },
+        { label: 'PlayLocalSound', kind: 'Method', signature: 'SoundService:PlayLocalSound(sound: Sound): ()', returnType: '()', detail: 'Plays a Sound locally without requiring it to be parented in Workspace.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      PathfindingService: [
+        { label: 'CreatePath', kind: 'Method', signature: 'PathfindingService:CreatePath(agentParameters: { [string]: any }?): Path', returnType: 'Path', detail: 'Creates a Path object configured with AgentRadius, AgentHeight, and AgentCanJump.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      ContextActionService: [
+        { label: 'BindAction', kind: 'Method', signature: 'ContextActionService:BindAction(actionName: string, functionToBind: (string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult?, createTouchButton: boolean, ...: Enum.KeyCode | Enum.UserInputType): ()', returnType: '()', detail: 'Binds an action handler to one or more input keys/buttons.' },
+        { label: 'UnbindAction', kind: 'Method', signature: 'ContextActionService:UnbindAction(actionName: string): ()', returnType: '()', detail: 'Unbinds a previously registered action.' },
+        { label: 'SetTitle', kind: 'Method', signature: 'ContextActionService:SetTitle(actionName: string, title: string): ()', returnType: '()', detail: 'Sets the label text on the generated mobile touch button.' },
+        { label: 'SetPosition', kind: 'Method', signature: 'ContextActionService:SetPosition(actionName: string, position: UDim2): ()', returnType: '()', detail: 'Sets the screen position of the generated mobile touch button.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      TeleportService: [
+        { label: 'TeleportAsync', kind: 'Method', signature: 'TeleportService:TeleportAsync(placeId: number, players: { Player }, teleportOptions: TeleportOptions?): TeleportAsyncResult', returnType: 'TeleportAsyncResult', detail: 'Teleports an array of Players to `placeId`.' },
+        { label: 'ReserveServer', kind: 'Method', signature: 'TeleportService:ReserveServer(placeId: number): (string, string)', returnType: '(string, string)', detail: 'Reserves a private server instance and returns `(accessCode, privateServerId)`.' },
+        { label: 'TeleportInitFailed', kind: 'Event', signature: 'TeleportService.TeleportInitFailed: RBXScriptSignal', returnType: 'RBXScriptSignal', detail: 'Fires when a player teleport fails to initialize.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      TextChatService: [
+        { label: 'TextChannels', kind: 'Property', signature: 'TextChatService.TextChannels: Folder', returnType: 'Folder', detail: 'Folder containing TextChannel instances (e.g. RBXGeneral, RBXSystem).' },
+        { label: 'ChatWindowConfiguration', kind: 'Property', signature: 'TextChatService.ChatWindowConfiguration: ChatWindowConfiguration', returnType: 'ChatWindowConfiguration', detail: 'Controls chat window size, position, and visibility.' },
+        { label: 'OnIncomingMessage', kind: 'Property', signature: 'TextChatService.OnIncomingMessage: (message: TextChatMessage) -> TextChatMessageProperties?', returnType: 'callback', detail: 'Client callback to customize incoming chat bubble/window message styling.' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      StarterGui: [
+        { label: 'SetCore', kind: 'Method', signature: 'StarterGui:SetCore(parameterName: string, value: any): ()', returnType: '()', detail: 'Configures core Roblox UI features (e.g. "SendNotification", "ResetButtonCallback").' },
+        { label: 'GetCore', kind: 'Method', signature: 'StarterGui:GetCore(parameterName: string): any', returnType: 'any', detail: 'Reads a core Roblox UI state.' },
+        { label: 'SetCoreGuiEnabled', kind: 'Method', signature: 'StarterGui:SetCoreGuiEnabled(coreGuiType: Enum.CoreGuiType, enabled: boolean): ()', returnType: '()', detail: 'Shows or hides a CoreGui element (Backpack, Health, PlayerList, Chat).' },
+        ...INSTANCE_BASE_MEMBERS
+      ],
+      Instance: INSTANCE_BASE_MEMBERS
+    };
+
+    ROBLOX_SERVICES_LIST.forEach((svc) => {
+      if (!ROBLOX_SERVICE_MEMBERS[svc.label]) {
+        ROBLOX_SERVICE_MEMBERS[svc.label] = [...INSTANCE_BASE_MEMBERS];
+      }
+      if (!LUAU_API_CATALOG.types.some((t) => t.label === svc.label)) {
+        LUAU_API_CATALOG.types.push({
+          label: svc.label,
+          kind: 'Type',
+          signature: svc.label,
+          detail: svc.detail
+        });
+      }
+    });
+
+    function extractWorkspaceSymbols(source) {
+      const symbols = [];
+      const seen = new Set();
+      const varTypes = {};
+      const tableMembers = {};
+      const typeAliases = [];
+
+      const addSym = (item) => {
+        if (!item.label || seen.has(item.label) || LUAU_KEYWORDS.has(item.label)) return;
+        seen.add(item.label);
+        symbols.push(item);
+      };
+
+      const addMember = (owner, item) => {
+        if (!tableMembers[owner]) tableMembers[owner] = [];
+        if (!tableMembers[owner].some((m) => m.label === item.label)) {
+          tableMembers[owner].push(item);
+        }
+      };
+
+      const lines = source.split('\n');
+      for (let idx = 0; idx < lines.length; idx++) {
+        const line = lines[idx].replace(/--.*$/, '').trim();
+        if (!line) continue;
+
+        // 1. Type aliases: `export type Foo = ...` or `type Foo = ...`
+        const typeMatch = line.match(/^(?:export\s+)?type\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
+        if (typeMatch) {
+          const tName = typeMatch[1];
+          typeAliases.push({
+            label: tName,
+            kind: 'Type',
+            signature: line,
+            detail: 'User-defined Luau type alias.'
+          });
+          addSym({
+            label: tName,
+            kind: 'Type',
+            signature: line,
+            detail: 'User-defined Luau type alias.'
+          });
+        }
+
+        // 2. Function declarations & parameters: `local function foo(a: number, b)` or `function Mod.bar(x)`
+        const fnMatch = line.match(/^(?:local\s+)?function\s+([a-zA-Z0-9_.:]+)\s*\(([^)]*)\)(?:\s*:\s*(.+))?/);
+        if (fnMatch) {
+          const fullFnName = fnMatch[1];
+          const paramsRaw = fnMatch[2].trim();
+          const retType = (fnMatch[3] || '()').trim();
+          const sig = `${fullFnName}(${paramsRaw}): ${retType}`;
+
+          if (fullFnName.includes('.') || fullFnName.includes(':')) {
+            const sep = fullFnName.includes(':') ? ':' : '.';
+            const parts = fullFnName.split(sep);
+            const owner = parts[0];
+            const memberName = parts[1];
+            addMember(owner, {
+              label: memberName,
+              kind: 'Function',
+              signature: sig,
+              returnType: retType,
+              detail: `Module function defined on ${owner}.`
+            });
+          } else {
+            addSym({
+              label: fullFnName,
+              kind: 'Function',
+              signature: sig,
+              returnType: retType,
+              detail: 'Local/global function defined in current script.'
+            });
+          }
+
+          if (paramsRaw) {
+            paramsRaw.split(',').forEach((p) => {
+              const pClean = p.trim();
+              if (!pClean || pClean === '...') return;
+              const pParts = pClean.split(':');
+              const pName = pParts[0].trim();
+              const pType = pParts[1] ? pParts[1].trim() : 'any';
+              if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(pName)) {
+                varTypes[pName] = pType;
+                addSym({
+                  label: pName,
+                  kind: 'Variable',
+                  signature: `${pName}: ${pType}`,
+                  returnType: pType,
+                  detail: 'Function parameter.'
+                });
+              }
+            });
+          }
+        }
+
+        // 3. `local` variable declarations (single, typed, or multi-variable `local a, b = ...`)
+        const localMatch = line.match(/^local\s+(?!function\b)([^=]+?)(?:=\s*(.+))?$/);
+        if (localMatch) {
+          const lhs = localMatch[1].trim();
+          const rhs = (localMatch[2] || '').trim();
+          const decls = lhs.split(',');
+
+          decls.forEach((decl, dIdx) => {
+            const dParts = decl.trim().split(':');
+            const vName = dParts[0].trim();
+            if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(vName)) return;
+
+            let inferredType = dParts[1] ? dParts[1].trim() : '';
+            if (!inferredType && dIdx === 0 && rhs) {
+              const getSvcMatch = rhs.match(/^game\s*:\s*(?:GetService|FindService)\s*\(\s*["']([a-zA-Z0-9_]+)["']\s*\)/);
+              const directSvcMatch = rhs.match(/^game\s*\.\s*([a-zA-Z0-9_]+)$/);
+
+              if (getSvcMatch) inferredType = getSvcMatch[1];
+              else if (directSvcMatch && ROBLOX_SERVICE_MEMBERS[directSvcMatch[1]]) inferredType = directSvcMatch[1];
+              else if (/^workspace\b/.test(rhs)) inferredType = 'Workspace';
+              else if (/^Vector3\./.test(rhs)) inferredType = 'Vector3';
+              else if (/^Color3\./.test(rhs)) inferredType = 'Color3';
+              else if (/^CFrame\./.test(rhs)) inferredType = 'CFrame';
+              else if (/^Instance\.new/.test(rhs)) inferredType = 'Instance';
+              else if (/^["'`]/.test(rhs)) inferredType = 'string';
+              else if (/^(true|false)\b/.test(rhs)) inferredType = 'boolean';
+              else if (/^[0-9]/.test(rhs)) inferredType = 'number';
+              else if (/^\{/.test(rhs)) inferredType = 'table';
+
+              // Resolve `local Mod = require("math_utils")`
+              const reqMatch = rhs.match(/^require\s*\(\s*["']([^"']+)["']\s*\)/);
+              if (reqMatch) {
+                const modKey = reqMatch[1].endsWith('.luau') ? reqMatch[1] : `${reqMatch[1]}.luau`;
+                if (workspaceFiles[modKey]) {
+                  const modParsed = extractWorkspaceSymbols(workspaceFiles[modKey]);
+                  const exportedOwner = Object.keys(modParsed.tableMembers)[0];
+                  if (exportedOwner && modParsed.tableMembers[exportedOwner]) {
+                    tableMembers[vName] = modParsed.tableMembers[exportedOwner];
+                  }
+                }
+              }
+            }
+
+            if (inferredType) varTypes[vName] = inferredType;
+            addSym({
+              label: vName,
+              kind: 'Variable',
+              signature: `local ${vName}: ${inferredType || 'any'}`,
+              returnType: inferredType || 'any',
+              detail: 'Local variable declared in current file.'
+            });
+          });
+        }
+
+        // 4. `for` loop variables (`for k, v in ...` or `for i = 1, 10 do`)
+        const forGenericMatch = line.match(/^for\s+([a-zA-Z0-9_,\s]+?)\s+in\b/);
+        if (forGenericMatch) {
+          forGenericMatch[1].split(',').forEach((v) => {
+            const vName = v.trim();
+            if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(vName) && vName !== '_') {
+              addSym({
+                label: vName,
+                kind: 'Variable',
+                signature: `${vName}: any`,
+                returnType: 'any',
+                detail: 'For-loop iterator variable.'
+              });
+            }
+          });
+        }
+        const forNumMatch = line.match(/^for\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=/);
+        if (forNumMatch) {
+          const vName = forNumMatch[1];
+          varTypes[vName] = 'number';
+          addSym({
+            label: vName,
+            kind: 'Variable',
+            signature: `${vName}: number`,
+            returnType: 'number',
+            detail: 'Numeric for-loop index variable.'
+          });
+        }
+
+        // 5. Table field assignments: `TableName.field = ...`
+        const fieldAssignMatch = line.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z_][a-zA-Z0-9_]*)\s*=/);
+        if (fieldAssignMatch) {
+          addMember(fieldAssignMatch[1], {
+            label: fieldAssignMatch[2],
+            kind: 'Property',
+            signature: `${fieldAssignMatch[1]}.${fieldAssignMatch[2]}`,
+            returnType: 'any',
+            detail: `Field assigned on ${fieldAssignMatch[1]}.`
+          });
+        }
+      }
+
+      return { symbols, varTypes, tableMembers, typeAliases };
+    }
+
+    function getCaretScreenCoordinates() {
+      const pos = codeTextarea.selectionStart;
+      const textBefore = codeTextarea.value.slice(0, pos);
+      const rect = codeTextarea.getBoundingClientRect();
+
+      caretMirror.style.width = `${rect.width}px`;
+      caretMirror.style.fontSize = `${editorFontSize}px`;
+      caretMirror.textContent = textBefore;
+
+      const marker = document.createElement('span');
+      marker.textContent = '|';
+      caretMirror.appendChild(marker);
+
+      const markerRect = marker.getBoundingClientRect();
+      const mirrorRect = caretMirror.getBoundingClientRect();
+
+      const relX = markerRect.left - mirrorRect.left - codeTextarea.scrollLeft;
+      const relY = markerRect.top - mirrorRect.top - codeTextarea.scrollTop;
+
+      return {
+        x: rect.left + Math.max(8, relX),
+        y: rect.top + Math.max(8, relY + editorFontSize * 1.55)
+      };
+    }
+
+    function getKindBadgeStyle(kind) {
+      switch (kind) {
+        case 'Keyword': return { badge: 'KW', cls: 'bg-rose-500/15 text-rose-500 border-rose-500/30' };
+        case 'Function': return { badge: 'FN', cls: 'bg-purple-500/15 text-purple-400 border-purple-500/30' };
+        case 'Method': return { badge: 'MT', cls: 'bg-purple-500/15 text-purple-400 border-purple-500/30' };
+        case 'Service': return { badge: 'SVC', cls: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30' };
+        case 'Event': return { badge: 'EVT', cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30' };
+        case 'Constructor': return { badge: 'NEW', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' };
+        case 'Library': return { badge: 'LIB', cls: 'bg-amber-500/15 text-amber-400 border-amber-500/30' };
+        case 'Variable': return { badge: 'VAR', cls: 'bg-sky-500/15 text-sky-400 border-sky-500/30' };
+        case 'Property': return { badge: 'PRP', cls: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30' };
+        case 'Type': return { badge: 'TYP', cls: 'bg-teal-500/15 text-teal-400 border-teal-500/30' };
+        case 'Constant':
+        case 'Enum': return { badge: 'CST', cls: 'bg-orange-500/15 text-orange-400 border-orange-500/30' };
+        default: return { badge: 'ID', cls: 'bg-slate-500/15 text-slate-400 border-slate-500/30' };
+      }
+    }
+
+    function renderIntelliSenseList() {
+      intellisenseList.innerHTML = '';
+      acItems.forEach((item, idx) => {
+        const row = document.createElement('div');
+        const isSelected = idx === acSelectedIndex;
+        const st = getKindBadgeStyle(item.kind);
+
+        row.className = `px-2.5 py-1.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+          isSelected ? 'ac-item-active font-semibold' : 'hover:bg-slate-100 dark:hover:bg-ide-hover text-slate-700 dark:text-slate-200'
+        }`;
+
+        row.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded border ${st.cls} shrink-0">${st.badge}</span>
+            <span class="font-mono text-xs truncate">${escapeHtml(item.label)}</span>
+          </div>
+          <span class="text-[10px] font-mono text-slate-400 truncate max-w-[95px]">${escapeHtml(item.returnType || item.kind)}</span>
+        `;
+
+        row.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          acSelectedIndex = idx;
+          acceptIntelliSenseItem();
+        });
+
+        intellisenseList.appendChild(row);
+      });
+
+      const activeRow = intellisenseList.children[acSelectedIndex];
+      if (activeRow) {
+        activeRow.scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function updateIntelliSenseDocs() {
+      const item = acItems[acSelectedIndex];
+      if (!item) return;
+      document.getElementById('doc-kind-badge').textContent = item.kind || 'Symbol';
+      document.getElementById('doc-return-type').textContent = item.returnType ? `-> ${item.returnType}` : '';
+      document.getElementById('doc-signature').textContent = item.signature || item.label;
+      document.getElementById('doc-description').textContent = item.detail || '';
+      document.getElementById('doc-snippet-preview').classList.add('hidden');
+    }
+
+    function positionIntelliSensePopup() {
+      const coords = getCaretScreenCoordinates();
+      intellisensePopup.classList.remove('hidden');
+
+      const popupRect = intellisensePopup.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+
+      let left = coords.x;
+      let top = coords.y + 4;
+
+      if (left + popupRect.width > vw - 12) {
+        left = Math.max(12, vw - popupRect.width - 12);
+      }
+      if (top + popupRect.height > vh - 12) {
+        top = Math.max(12, coords.y - popupRect.height - editorFontSize * 1.8);
+      }
+
+      intellisensePopup.style.left = `${left}px`;
+      intellisensePopup.style.top = `${top}px`;
+    }
+
+    function hideIntelliSense() {
+      acVisible = false;
+      intellisensePopup.classList.add('hidden');
+    }
+
+    function acceptIntelliSenseItem() {
+      const item = acItems[acSelectedIndex];
+      if (!item) return;
+
+      const val = codeTextarea.value;
+      const insertText = item.label;
+      let nextReplaceEnd = acReplaceEnd;
+      let suffixText = '';
+
+      if (item.autoCloseQuote && val[nextReplaceEnd] !== item.autoCloseQuote) {
+        suffixText = item.autoCloseQuote + (val[nextReplaceEnd] === ')' ? '' : ')');
+      }
+
+      codeTextarea.value = val.slice(0, acReplaceStart) + insertText + suffixText + val.slice(nextReplaceEnd);
+      const newPos = acReplaceStart + insertText.length + suffixText.length;
+
+      hideIntelliSense();
+      codeTextarea.focus();
+      codeTextarea.setSelectionRange(newPos, newPos);
+      handleSmartAutoOutdent();
+      updateEditorDisplay();
+      syncScroll();
+    }
+
+    function computeCompletions(forceOpen = false) {
+      const pos = codeTextarea.selectionStart;
+      if (pos !== codeTextarea.selectionEnd) {
+        hideIntelliSense();
+        return;
+      }
+
+      const val = codeTextarea.value;
+      const lineStart = val.lastIndexOf('\n', pos - 1) + 1;
+      const beforeCursorLine = val.slice(lineStart, pos);
+
+      // Ignore inside comments
+      if (/--/.test(beforeCursorLine)) {
+        hideIntelliSense();
+        return;
+      }
+
+      const parsed = extractWorkspaceSymbols(val);
+      let candidates = [];
+      let prefix = '';
+
+      // Context 0: `game:GetService("...")` or `game:FindService("...")` string argument completion
+      const serviceCallMatch = beforeCursorLine.match(/\bgame\s*:\s*(?:GetService|FindService)\s*\(\s*(["'])([a-zA-Z0-9_]*)$/);
+      if (serviceCallMatch) {
+        const quoteChar = serviceCallMatch[1];
+        prefix = serviceCallMatch[2] || '';
+        acReplaceStart = pos - prefix.length;
+        acReplaceEnd = pos;
+        candidates = ROBLOX_SERVICES_LIST.map((svc) => ({
+          ...svc,
+          autoCloseQuote: quoteChar
+        }));
+      } else {
+        // Context 1: Member access `Owner.prefix` or `Owner:prefix`
+        const memberMatch = beforeCursorLine.match(/([a-zA-Z_][a-zA-Z0-9_]*)([.:])([a-zA-Z0-9_]*)$/);
+        if (memberMatch) {
+          const owner = memberMatch[1];
+          const sep = memberMatch[2];
+          prefix = memberMatch[3] || '';
+          acReplaceStart = pos - prefix.length;
+          acReplaceEnd = pos;
+
+          let ownerType = parsed.varTypes[owner] || owner;
+          if (owner === 'game') ownerType = 'DataModel';
+          else if (owner === 'workspace') ownerType = 'Workspace';
+
+          if (ROBLOX_SERVICE_MEMBERS[ownerType]) {
+            candidates = candidates.concat(ROBLOX_SERVICE_MEMBERS[ownerType]);
+          }
+          if (LUAU_API_CATALOG.members[ownerType]) {
+            candidates = candidates.concat(LUAU_API_CATALOG.members[ownerType]);
+          }
+          if (ownerType === 'Vector3' && LUAU_API_CATALOG.members.Vector3Instance) {
+            candidates = candidates.concat(LUAU_API_CATALOG.members.Vector3Instance);
+          }
+          if (ownerType === 'Color3' && LUAU_API_CATALOG.members.Color3Instance) {
+            candidates = candidates.concat(LUAU_API_CATALOG.members.Color3Instance);
+          }
+          if (parsed.tableMembers[owner]) {
+            candidates = candidates.concat(parsed.tableMembers[owner]);
+          }
+          if (sep === ':') {
+            candidates = candidates.filter((c) => c.kind === 'Method' || c.kind === 'Function');
+          } else if (sep === '.') {
+            candidates = candidates.filter((c) => c.kind !== 'Method');
+          }
+        } else {
+          // Context 2: Type annotation after `:` (e.g., `local x: num`)
+          const typeCtxMatch = beforeCursorLine.match(/:\s*([a-zA-Z0-9_]*)$/);
+          if (typeCtxMatch && !/\bfunction\b/.test(beforeCursorLine.slice(0, beforeCursorLine.lastIndexOf(':')))) {
+            prefix = typeCtxMatch[1] || '';
+            acReplaceStart = pos - prefix.length;
+            acReplaceEnd = pos;
+            candidates = [...LUAU_API_CATALOG.types, ...parsed.typeAliases];
+          } else {
+            // Context 3: General identifier / keyword completion
+            const wordMatch = beforeCursorLine.match(/([a-zA-Z_][a-zA-Z0-9_]*)$/);
+            prefix = wordMatch ? wordMatch[1] : '';
+            if (!prefix && !forceOpen) {
+              hideIntelliSense();
+              return;
+            }
+            acReplaceStart = pos - prefix.length;
+            acReplaceEnd = pos;
+
+            candidates = [
+              ...parsed.symbols,
+              ...LUAU_API_CATALOG.keywords,
+              ...LUAU_API_CATALOG.globals
+            ];
+          }
+        }
+      }
+
+      // Deduplicate and filter by prefix
+      const lowerPrefix = prefix.toLowerCase();
+      const seenLabels = new Set();
+      const filtered = [];
+
+      for (const item of candidates) {
+        if (seenLabels.has(item.label)) continue;
+        if (lowerPrefix && !item.label.toLowerCase().startsWith(lowerPrefix)) continue;
+        seenLabels.add(item.label);
+        filtered.push(item);
+      }
+
+      filtered.sort((a, b) => {
+        const aExact = a.label.toLowerCase() === lowerPrefix ? 0 : 1;
+        const bExact = b.label.toLowerCase() === lowerPrefix ? 0 : 1;
+        if (aExact !== bExact) return aExact - bExact;
+        const order = { Service: 1, Variable: 2, Method: 3, Function: 4, Event: 5, Property: 6, Keyword: 7, Library: 8, Type: 9 };
+        const oa = order[a.kind] || 10;
+        const ob = order[b.kind] || 10;
+        if (oa !== ob) return oa - ob;
+        return a.label.localeCompare(b.label);
+      });
+
+      if (filtered.length === 0) {
+        hideIntelliSense();
+        return;
+      }
+
+      acItems = filtered.slice(0, 28);
+      acSelectedIndex = 0;
+      acVisible = true;
+      renderIntelliSenseList();
+      updateIntelliSenseDocs();
+      positionIntelliSensePopup();
+    }
+
+    // ---------------------------------------------------------------------------
+    // 5. STATIC LUAU TYPE & SYNTAX CHECKER + LUAU-TO-LUA RUNTIME ENGINE
+    // ---------------------------------------------------------------------------
+    function runStaticTypeChecker() {
+      const code = codeTextarea.value;
+      const lines = code.split('\n');
+      const diagnostics = [];
+
+      const unclosedBlocks = countNetUnclosedControlBlocks(code);
+      if (unclosedBlocks > 0) {
+        diagnostics.push({
+          severity: 'error',
+          line: lines.length,
+          message: `SyntaxError: Expected 'end' to close ${unclosedBlocks} unclosed block(s).`
+        });
+      } else if (unclosedBlocks < 0) {
+        diagnostics.push({
+          severity: 'error',
+          line: lines.length,
+          message: `SyntaxError: Unexpected extra 'end' keyword.`
+        });
+      }
+
+      if (hasUnclosedRepeatBlock(code)) {
+        diagnostics.push({
+          severity: 'error',
+          line: lines.length,
+          message: `SyntaxError: Unclosed 'repeat' block; expected 'until <condition>'.`
+        });
+      }
+
+      const declaredTypes = {};
+      lines.forEach((rawLine, idx) => {
+        const lineNum = idx + 1;
+        const line = rawLine.replace(/--.*$/, '').trim();
+        if (!line) return;
+
+        const typedAssign = line.match(/^local\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+)$/);
+        if (typedAssign) {
+          const [, vName, tName, expr] = typedAssign;
+          declaredTypes[vName] = tName;
+
+          if (tName === 'number' && /^["'`]/.test(expr)) {
+            diagnostics.push({
+              severity: 'error',
+              line: lineNum,
+              message: `TypeError: Type 'string' could not be converted into 'number' for '${vName}'.`
+            });
+          } else if (tName === 'string' && /^[0-9]+(\.[0-9]+)?$/.test(expr)) {
+            diagnostics.push({
+              severity: 'error',
+              line: lineNum,
+              message: `TypeError: Type 'number' could not be converted into 'string' for '${vName}'.`
+            });
+          } else if (tName === 'boolean' && !/^(true|false|not\b|.+==|.+~=)/.test(expr)) {
+            diagnostics.push({
+              severity: 'warning',
+              line: lineNum,
+              message: `TypeWarning: Expected boolean expression for '${vName}: boolean'.`
+            });
+          }
+        }
+
+        const reassignMatch = line.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+)$/);
+        if (reassignMatch) {
+          const [, vName, expr] = reassignMatch;
+          const expected = declaredTypes[vName];
+          if (expected === 'number' && /^["'`]/.test(expr)) {
+            diagnostics.push({
+              severity: 'error',
+              line: lineNum,
+              message: `TypeError: Cannot assign 'string' to '${vName}' (expected 'number').`
+            });
+          } else if (expected === 'string' && /^[0-9]+(\.[0-9]+)?$/.test(expr)) {
+            diagnostics.push({
+              severity: 'error',
+              line: lineNum,
+              message: `TypeError: Cannot assign 'number' to '${vName}' (expected 'string').`
+            });
+          }
+        }
+      });
+
+      problemsCountBadge.textContent = String(diagnostics.length);
+      viewProblems.innerHTML = '';
+
+      if (diagnostics.length === 0) {
+        viewProblems.innerHTML = `
+          <div class="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center gap-2">
+            <span>✓</span>
+            <span>No type or syntax errors found in <strong>${escapeHtml(activeFile)}</strong>.</span>
+          </div>
+        `;
+      } else {
+        diagnostics.forEach((d) => {
+          const item = document.createElement('div');
+          const isErr = d.severity === 'error';
+          item.className = `p-2.5 rounded-lg border cursor-pointer transition-colors ${
+            isErr
+              ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300 hover:bg-rose-500/15'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300 hover:bg-amber-500/15'
+          }`;
+          item.innerHTML = `<span class="font-bold">[Line ${d.line}]</span> ${escapeHtml(d.message)}`;
+          item.addEventListener('click', () => {
+            const allLines = codeTextarea.value.split('\n');
+            let charPos = 0;
+            for (let k = 0; k < Math.min(d.line - 1, allLines.length); k++) {
+              charPos += allLines[k].length + 1;
+            }
+            codeTextarea.focus();
+            codeTextarea.setSelectionRange(charPos, charPos);
+            updateCursorStatus();
+          });
+          viewProblems.appendChild(item);
+        });
+      }
+
+      switchConsoleTab('problems');
+      showToast(diagnostics.length === 0 ? 'Type check passed!' : `Found ${diagnostics.length} diagnostic(s)`);
+    }
+
+    function appendConsoleLog(type, message) {
+      const now = new Date();
+      const timestamp = now.toTimeString().slice(0, 8);
+      consoleLogs.push({ type, message, timestamp });
+      consoleCountBadge.textContent = String(consoleLogs.length);
+
+      if (consoleLogs.length === 1) {
+        viewConsole.innerHTML = '';
+      }
+
+      const row = document.createElement('div');
+      let colorCls = 'text-slate-800 dark:text-slate-200 border-slate-200/70 dark:border-ide-border/60';
+      let prefix = '›';
+
+      if (type === 'warn') {
+        colorCls = 'text-amber-600 dark:text-amber-300 bg-amber-500/10 border-amber-500/25';
+        prefix = '⚠';
+      } else if (type === 'error') {
+        colorCls = 'text-rose-600 dark:text-rose-300 bg-rose-500/10 border-rose-500/25';
+        prefix = '✖';
+      } else if (type === 'system') {
+        colorCls = 'text-sky-600 dark:text-sky-400 bg-sky-500/10 border-sky-500/20';
+        prefix = '⚡';
+      }
+
+      row.className = `log-entry px-2.5 py-1.5 rounded-lg border ${colorCls} flex items-start gap-2 leading-relaxed whitespace-pre-wrap break-words`;
+      row.innerHTML = `
+        <span class="text-[10px] opacity-60 shrink-0 mt-0.5">[${timestamp}]</span>
+        <span class="shrink-0 font-bold">${prefix}</span>
+        <span class="flex-1">${escapeHtml(String(message))}</span>
+      `;
+      viewConsole.appendChild(row);
+      viewConsole.scrollTop = viewConsole.scrollHeight;
+    }
+
+    function clearConsole() {
+      consoleLogs = [];
+      consoleCountBadge.textContent = '0';
+      execTimeBadge.classList.add('hidden');
+      viewConsole.innerHTML = `
+        <div class="text-slate-400 dark:text-slate-500 italic py-2">
+          Console cleared. Click <span class="text-emerald-500 font-semibold">Run</span> to execute Luau code.
+        </div>
+      `;
+    }
+
+    function transpileLuauToLua(source) {
+      let code = source.replace(/^--!strict\s*$/gm, '-- strict mode');
+
+      // Strip top-level `export type` and `type` blocks
+      code = code.replace(/^[ \t]*(?:export\s+)?type\s+[a-zA-Z_][a-zA-Z0-9_<>,\s]*=\s*\{[\s\S]*?\n[ \t]*\}/gm, '-- [type alias]');
+      code = code.replace(/^[ \t]*(?:export\s+)?type\s+[^\n]+$/gm, '-- [type alias]');
+
+      // Transpile backtick string interpolation `Hello {expr}` -> string.format(...)
+      code = code.replace(/`([^`]*)`/g, (_, inner) => {
+        const exprs = [];
+        const fmt = inner.replace(/\{([^}]+)\}/g, (__, expr) => {
+          exprs.push(`tostring(${expr.trim()})`);
+          return '%s';
+        });
+        const escapedFmt = fmt.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        if (exprs.length === 0) return `"${escapedFmt}"`;
+        return `string.format("${escapedFmt}", ${exprs.join(', ')})`;
+      });
+
+      // Strip parameter & return type annotations on function headers
+      code = code.replace(/\bfunction(\s+[a-zA-Z0-9_.:]+)?\s*(?:<[^>]+>)?\s*\(([^)]*)\)\s*:\s*[^\n]+/g, (_, fnName, params) => {
+        const cleanParams = params
+          .split(',')
+          .map((p) => p.split(':')[0].trim())
+          .filter(Boolean)
+          .join(', ');
+        return `function${fnName || ''}(${cleanParams})`;
+      });
+      code = code.replace(/\bfunction(\s+[a-zA-Z0-9_.:]+)?\s*(?:<[^>]+>)?\s*\(([^)]*)\)/g, (_, fnName, params) => {
+        const cleanParams = params
+          .split(',')
+          .map((p) => p.split(':')[0].trim())
+          .filter(Boolean)
+          .join(', ');
+        return `function${fnName || ''}(${cleanParams})`;
+      });
+
+      // Strip `local var: Type = ...` annotations
+      code = code.replace(/\blocal\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*[^=\n]+=/g, 'local $1 =');
+
+      // Transpile compound assignment operators (+=, -=, *=, /=, //=, %=, ^=, ..=)
+      code = code.replace(/^([ \t]*)([a-zA-Z_][a-zA-Z0-9_.\[\]]*)\s*(\+=|-=|\*=|\/=|\/\/=|%=|\^=|\.\.=)\s*(.+)$/gm, (_, indent, target, op, rhs) => {
+        const baseOp = op.slice(0, -1);
+        return `${indent}${target} = ${target} ${baseOp} (${rhs})`;
+      });
+
+      // Transpile inline ternary `if cond then a else b`
+      code = code.replace(/(\b(?:return|=)\s*|\(\s*|,\s*)if\s+(.+?)\s+then\s+(.+?)\s+else\s+([^\n;]+)/g, '$1(($2) and ($3) or ($4))');
+
+      // Transpile `continue` inside loops via goto label
+      if (/\bcontinue\b/.test(code)) {
+        code = code.replace(/\bcontinue\b/g, 'goto __luau_continue__');
+        code = code.replace(/^([ \t]*)end\b/gm, '$1::__luau_continue__::\n$1end');
+      }
+
+      // Generalized iteration `for k, v in tbl do` (without pairs/ipairs) -> `for k, v in pairs(tbl) do`
+      code = code.replace(/\bfor\s+([a-zA-Z0-9_,\s]+?)\s+in\s+([a-zA-Z_][a-zA-Z0-9_.]*)\s+do\b/g, (match, vars, iterTarget) => {
+        if (/^(pairs|ipairs|next)\b/.test(iterTarget)) return match;
+        return `for ${vars} in pairs(${iterTarget}) do`;
+      });
+
+      return code;
+    }
+
+    function buildLuauPreludeLua() {
+      const moduleEntries = Object.keys(workspaceFiles)
+        .filter((f) => f !== activeFile)
+        .map((fname) => {
+          const modName = fname.replace(/\.luau$/, '');
+          const transpiledMod = transpileLuauToLua(workspaceFiles[fname]);
+          return `["${modName}"] = function()\n${transpiledMod}\nend`;
+        })
+        .join(',\n');
+
+      return `
+local __luau_modules = {
+${moduleEntries}
+}
+local __luau_cache = {}
+local _orig_require = require
+function require(mod)
+  if type(mod) == "string" then
+    local key = mod:gsub("%.luau$", "")
+    if __luau_cache[key] ~= nil then return __luau_cache[key] end
+    if __luau_modules[key] then
+      local res = __luau_modules[key]()
+      __luau_cache[key] = res
+      return res
+    end
+  end
+  return _orig_require(mod)
+end
+
+local _orig_type = type
+function typeof(v)
+  if _orig_type(v) == "table" and v.__typeof then
+    return v.__typeof
+  end
+  return _orig_type(v)
+end
+
+table.freeze = table.freeze or function(t) return t end
+table.isfrozen = table.isfrozen or function() return false end
+table.clone = table.clone or function(t)
+  local c = {}
+  for k, v in pairs(t) do c[k] = v end
+  return c
+end
+table.clear = table.clear or function(t)
+  for k in pairs(t) do t[k] = nil end
+end
+table.create = table.create or function(count, val)
+  local t = {}
+  if val ~= nil then
+    for i = 1, count do t[i] = val end
+  end
+  return t
+end
+table.find = table.find or function(t, val, init)
+  for i = (init or 1), #t do
+    if t[i] == val then return i end
+  end
+  return nil
+end
+
+math.clamp = math.clamp or function(n, minV, maxV)
+  if n < minV then return minV end
+  if n > maxV then return maxV end
+  return n
+end
+math.round = math.round or function(n)
+  return math.floor(n + 0.5)
+end
+math.lerp = math.lerp or function(a, b, t)
+  return a + (b - a) * t
+end
+
+string.split = string.split or function(s, sep)
+  sep = sep or ","
+  local res = {}
+  if sep == "" then
+    for i = 1, #s do res[i] = s:sub(i, i) end
+    return res
+  end
+  local start = 1
+  local idx = s:find(sep, start, true)
+  while idx do
+    table.insert(res, s:sub(start, idx - 1))
+    start = idx + #sep
+    idx = s:find(sep, start, true)
+  end
+  table.insert(res, s:sub(start))
+  return res
+end
+
+Vector3 = {}
+local Vector3_mt = {
+  __add = function(a, b) return Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+  __sub = function(a, b) return Vector3.new(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
+  __mul = function(a, b)
+    if _orig_type(a) == "number" then return Vector3.new(a * b.X, a * b.Y, a * b.Z) end
+    if _orig_type(b) == "number" then return Vector3.new(a.X * b, a.Y * b, a.Z * b) end
+    return Vector3.new(a.X * b.X, a.Y * b.Y, a.Z * b.Z)
+  end,
+  __tostring = function(v) return string.format("%g, %g, %g", v.X, v.Y, v.Z) end
+}
+function Vector3.new(x, y, z)
+  x, y, z = x or 0, y or 0, z or 0
+  local mag = math.sqrt(x*x + y*y + z*z)
+  local v = {
+    __typeof = "Vector3",
+    X = x, Y = y, Z = z,
+    Magnitude = mag,
+    Lerp = function(self, goal, alpha)
+      return Vector3.new(
+        self.X + (goal.X - self.X) * alpha,
+        self.Y + (goal.Y - self.Y) * alpha,
+        self.Z + (goal.Z - self.Z) * alpha
+      )
+    end,
+    Dot = function(self, o) return self.X*o.X + self.Y*o.Y + self.Z*o.Z end,
+    Cross = function(self, o)
+      return Vector3.new(self.Y*o.Z - self.Z*o.Y, self.Z*o.X - self.X*o.Z, self.X*o.Y - self.Y*o.X)
+    end
+  }
+  return setmetatable(v, Vector3_mt)
+end
+Vector3.zero = Vector3.new(0, 0, 0)
+Vector3.one = Vector3.new(1, 1, 1)
+
+Color3 = {}
+local Color3_mt = {
+  __tostring = function(c) return string.format("%.3f, %.3f, %.3f", c.R, c.G, c.B) end
+}
+function Color3.new(r, g, b)
+  return setmetatable({
+    __typeof = "Color3",
+    R = r or 0, G = g or 0, B = b or 0,
+    Lerp = function(self, gCol, a)
+      return Color3.new(self.R + (gCol.R - self.R)*a, self.G + (gCol.G - self.G)*a, self.B + (gCol.B - self.B)*a)
+    end
+  }, Color3_mt)
+end
+function Color3.fromRGB(r, g, b)
+  return Color3.new((r or 0)/255, (g or 0)/255, (b or 0)/255)
+end
+
+CFrame = {}
+function CFrame.new(x, y, z)
+  return setmetatable({ __typeof = "CFrame", Position = Vector3.new(x or 0, y or 0, z or 0) }, {
+    __tostring = function(cf) return tostring(cf.Position) end
+  })
+end
+CFrame.identity = CFrame.new(0, 0, 0)
+
+Instance = {
+  new = function(className, parent)
+    return setmetatable({ __typeof = "Instance", ClassName = className, Name = className, Parent = parent }, {
+      __tostring = function(inst) return inst.Name end
+    })
+  end
+}
+
+local __roblox_services = {}
+local function __make_mock_signal()
+  return {
+    Connect = function(_, fn)
+      return { Connected = true, Disconnect = function(self) self.Connected = false end }
+    end,
+    Once = function(_, fn)
+      return { Connected = true, Disconnect = function(self) self.Connected = false end }
+    end,
+    Wait = function() return 0.016 end
+  }
+end
+
+local function __get_or_create_service(svcName)
+  if __roblox_services[svcName] then return __roblox_services[svcName] end
+  local svc = {
+    __typeof = svcName,
+    ClassName = svcName,
+    Name = svcName,
+    FindFirstChild = function() return nil end,
+    FindFirstChildOfClass = function() return nil end,
+    FindFirstChildWhichIsA = function() return nil end,
+    WaitForChild = function(_, childName) return Instance.new(childName) end,
+    GetChildren = function() return {} end,
+    GetDescendants = function() return {} end,
+    IsA = function(_, cls) return cls == svcName or cls == "Instance" end,
+    GetAttribute = function() return nil end,
+    SetAttribute = function() end
+  }
+  if svcName == "Players" then
+    svc.LocalPlayer = { __typeof = "Player", Name = "Player1", UserId = 1, DisplayName = "Player1" }
+    svc.PlayerAdded = __make_mock_signal()
+    svc.PlayerRemoving = __make_mock_signal()
+    svc.GetPlayers = function() return { svc.LocalPlayer } end
+    svc.GetPlayerFromCharacter = function() return svc.LocalPlayer end
+  elseif svcName == "RunService" then
+    svc.Heartbeat = __make_mock_signal()
+    svc.RenderStepped = __make_mock_signal()
+    svc.Stepped = __make_mock_signal()
+    svc.IsClient = function() return true end
+    svc.IsServer = function() return true end
+    svc.IsStudio = function() return true end
+    svc.IsRunning = function() return true end
+  elseif svcName == "UserInputService" then
+    svc.InputBegan = __make_mock_signal()
+    svc.InputEnded = __make_mock_signal()
+    svc.InputChanged = __make_mock_signal()
+    svc.IsKeyDown = function() return false end
+  elseif svcName == "HttpService" then
+    svc.GenerateGUID = function(_, wrap)
+      local g = "00000000-0000-4000-8000-000000000000"
+      return wrap == false and g or ("{" .. g .. "}")
+    end
+  elseif svcName == "Debris" then
+    svc.AddItem = function() end
+  elseif svcName == "CollectionService" then
+    local tags = {}
+    svc.AddTag = function(_, inst, tag) tags[tag] = tags[tag] or {}; table.insert(tags[tag], inst) end
+    svc.GetTagged = function(_, tag) return tags[tag] or {} end
+    svc.HasTag = function(_, inst, tag) return table.find(tags[tag] or {}, inst) ~= nil end
+  elseif svcName == "Workspace" then
+    svc.Gravity = 196.2
+    svc.Raycast = function() return nil end
+    svc.GetServerTimeNow = function() return os.time() end
+  end
+  __roblox_services[svcName] = svc
+  return svc
+end
+
+workspace = __get_or_create_service("Workspace")
+game = setmetatable({
+  __typeof = "DataModel",
+  ClassName = "DataModel",
+  Name = "Game",
+  PlaceId = 0,
+  GameId = 0,
+  JobId = "luau-studio-local",
+  CreatorId = 1,
+  Loaded = __make_mock_signal(),
+  IsLoaded = function() return true end,
+  BindToClose = function() end,
+  GetService = function(_, svcName) return __get_or_create_service(svcName) end,
+  FindService = function(_, svcName) return __roblox_services[svcName] end
+}, {
+  __index = function(_, key)
+    return __get_or_create_service(key)
+  end
+})
+
+task = {
+  spawn = function(fn, ...) if _orig_type(fn) == "function" then fn(...) end end,
+  defer = function(fn, ...) if _orig_type(fn) == "function" then fn(...) end end,
+  delay = function(_, fn, ...) if _orig_type(fn) == "function" then fn(...) end end,
+  wait = function(s) return s or 0.016 end,
+  cancel = function() end
+}
+`;
+    }
+
+    function runLuauWorkspace() {
+      switchConsoleTab('console');
+      const t0 = performance.now();
+      const source = codeTextarea.value;
+      const transpiledMain = transpileLuauToLua(source);
+      const fullLuaScript = buildLuauPreludeLua() + '\n' + transpiledMain;
+
+      appendConsoleLog('system', `Running ${activeFile}...`);
+
+      if (typeof fengari !== 'undefined' && fengari.load) {
+        try {
+          const luaBridge = `
+local js = require "js"
+local global = js.global
+function print(...)
+  local args = {...}
+  local parts = {}
+  for i = 1, select("#", ...) do
+    parts[i] = tostring(args[i])
+  end
+  global:__luauConsolePrint("log", table.concat(parts, "\\t"))
+end
+function warn(...)
+  local args = {...}
+  local parts = {}
+  for i = 1, select("#", ...) do
+    parts[i] = tostring(args[i])
+  end
+  global:__luauConsolePrint("warn", table.concat(parts, "\\t"))
+end
+`;
+          window.__luauConsolePrint = (lvl, msg) => appendConsoleLog(lvl, msg);
+          const chunk = fengari.load(luaBridge + '\n' + fullLuaScript);
+          chunk();
+          const dt = (performance.now() - t0).toFixed(1);
+          execTimeBadge.textContent = `${dt}ms`;
+          execTimeBadge.classList.remove('hidden');
+        } catch (err) {
+          appendConsoleLog('error', err && err.message ? err.message : String(err));
+        }
+      } else {
+        // Offline Fallback Sandbox if CDN script is unreachable
+        try {
+          const printLines = source.match(/\b(print|warn)\s*\((.+)\)/g) || [];
+          if (printLines.length === 0) {
+            appendConsoleLog('log', '(Executed in offline fallback runtime — no print() calls)');
+          } else {
+            printLines.forEach((call) => {
+              const isWarn = call.startsWith('warn');
+              const inner = call.replace(/^(print|warn)\s*\(/, '').replace(/\)$/, '').trim();
+              appendConsoleLog(isWarn ? 'warn' : 'log', inner.replace(/^[`"'"]|[`"'"]$/g, ''));
+            });
+          }
+          const dt = (performance.now() - t0).toFixed(1);
+          execTimeBadge.textContent = `${dt}ms`;
+          execTimeBadge.classList.remove('hidden');
+        } catch (err) {
+          appendConsoleLog('error', String(err));
+        }
+      }
+    }
+
+    // ---------------------------------------------------------------------------
+    // 6. SMART AUTO-INDENT, AUTO-END & KEYBOARD / IPADOS HANDLERS
+    // ---------------------------------------------------------------------------
+    /**
+     * Counts net unclosed Luau control/function blocks (`function`, `if`, `for`, `while`, `repeat`, standalone `do`)
+     * vs closers (`end`, `until`) across the entire file (ignoring comments, strings, and inline ternaries).
+     * When `totalOpeners > totalClosers`, the newly typed block genuinely needs an auto-inserted `end` / `until`.
+     */
+    function countNetUnclosedControlBlocks(code) {
+      const tokens = tokenizeLuauBlocks(code);
+      let openCount = 0;
+      let closeCount = 0;
+      for (const t of tokens) {
+        if (t.closer === '}') continue;
+        if (t.type === 'open') openCount++;
+        else if (t.type === 'close') closeCount++;
+      }
+      return openCount - closeCount;
+    }
+
+    function hasUnclosedLuauBlock(code) {
+      return getLuauBlockNestingDepth(code) > 0;
+    }
+
+    function hasUnclosedRepeatBlock(code) {
+      const clean = stripCommentsAndStrings(code);
+      const repeats = (clean.match(/\brepeat\b/g) || []).length;
+      const untils = (clean.match(/\buntil\b/g) || []).length;
+      return repeats > untils;
+    }
+
+    /**
+     * Detects whether the code before the cursor on the current line opens a new Luau block,
+     * including typed function headers (`local function f(a: number): string`), callbacks
+     * (`task.spawn(function()`), `if ... then`, `elseif ... then`, `else`, `for/while ... do`,
+     * `repeat`, and opening brackets `{`, `(`, `[`.
+     */
+    function analyzeLineBlockOpener(trimmedBefore) {
+      const noComment = trimmedBefore.replace(/--.*$/, '').trim();
+      if (!noComment) return { opens: false, isRepeat: false, isContinuation: false };
+
+      // Single-line already closed on the same line (e.g. `function() return 1 end` or `if x then return end`)
+      const openersOnLine = (noComment.match(/\b(function|if|for|while|repeat)\b/g) || []).length;
+      const closersOnLine = (noComment.match(/\b(end|until)\b/g) || []).length;
+      if (openersOnLine > 0 && closersOnLine >= openersOnLine) {
+        return { opens: false, isRepeat: false, isContinuation: false };
+      }
+
+      // Inline ternary `local x = if cond then a else b` does not open a multi-line block
+      if (/(\b(?:return|=)\s*|\(\s*|,\s*)if\s+.+\s+then\s+.+\s+else\b/.test(noComment)) {
+        return { opens: false, isRepeat: false, isContinuation: false };
+      }
+
+      // 1. Any function header ending with `)` or return type `: Type` (including `local function`, `function M.f`, `function()`, `return function()`)
+      if (/\bfunction\b[^()]*\([^()]*\)\s*(?::\s*[^\s=]+(?:\s*->\s*[^\s=]+|\s*\|\s*[^\s=]+|<[^>]+>|\[\]|\?)*)?\s*$/.test(noComment)) {
+        return { opens: true, isRepeat: false, isContinuation: false };
+      }
+
+      // 2. `if ... then` or `elseif ... then`
+      if (/\b(if|elseif)\b.+\bthen\s*$/.test(noComment)) {
+        return { opens: true, isRepeat: false, isContinuation: /^elseif\b/.test(noComment) };
+      }
+
+      // 3. `else`
+      if (/^else\s*$/.test(noComment)) {
+        return { opens: true, isRepeat: false, isContinuation: true };
+      }
+
+      // 4. `for ... do`, `while ... do`, or standalone `do`
+      if (/(?:\b(for|while)\b.+\bdo|^do)\s*$/.test(noComment)) {
+        return { opens: true, isRepeat: false, isContinuation: false };
+      }
+
+      // 5. `repeat`
+      if (/^repeat\s*$/.test(noComment)) {
+        return { opens: true, isRepeat: true, isContinuation: false };
+      }
+
+      // 6. Unclosed table/parenthesis/bracket at end of line (`{`, `(`, `[`)
+      if (/[\{\(\[]\s*$/.test(noComment)) {
+        return { opens: true, isRepeat: false, isContinuation: false };
+      }
+
+      return { opens: false, isRepeat: false, isContinuation: false };
+    }
+
+    function insertTabIndent() {
+      const start = codeTextarea.selectionStart;
+      const end = codeTextarea.selectionEnd;
+      const val = codeTextarea.value;
+
+      codeTextarea.value = val.slice(0, start) + '    ' + val.slice(end);
+      codeTextarea.focus();
+      codeTextarea.setSelectionRange(start + 4, start + 4);
+      updateEditorDisplay();
+    }
+
+    let lastEnterHandledAt = 0;
+
+    function handleSmartEnter() {
+      const now = performance.now();
+      if (now - lastEnterHandledAt < 40) return;
+      lastEnterHandledAt = now;
+
+      const start = codeTextarea.selectionStart;
+      const end = codeTextarea.selectionEnd;
+      const val = codeTextarea.value;
+
+      const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+      const currentLineBefore = val.slice(lineStart, start);
+      const nextNewlineIdx = val.indexOf('\n', start);
+      const currentLineAfter = val.slice(start, nextNewlineIdx === -1 ? val.length : nextNewlineIdx);
+      const trimmedBefore = currentLineBefore.trim();
+      const trimmedAfter = currentLineAfter.trim();
+
+      // Calculate exact nesting depth of all open blocks (functions, ifs, loops, tables) before the current line
+      const codeBeforeCurrentLine = val.slice(0, lineStart);
+      let nestingDepthBeforeLine = Math.max(0, getLuauBlockNestingDepth(codeBeforeCurrentLine));
+
+      if (/^(else\b|elseif\b|end\b|until\b|[\}\)\]])/.test(trimmedBefore)) {
+        nestingDepthBeforeLine = Math.max(0, nestingDepthBeforeLine - 1);
+      }
+
+      const manualIndentMatch = currentLineBefore.match(/^\s*/);
+      const manualIndent = manualIndentMatch ? manualIndentMatch[0] : '';
+      const computedParentIndent = '    '.repeat(nestingDepthBeforeLine);
+      const parentIndent = trimmedBefore.length > 0 && manualIndent.length >= computedParentIndent.length
+        ? manualIndent
+        : computedParentIndent;
+
+      // Case A: Cursor is directly between `{}` or `()` or `[]`
+      if (
+        (trimmedBefore.endsWith('{') && trimmedAfter.startsWith('}')) ||
+        (trimmedBefore.endsWith('(') && trimmedAfter.startsWith(')')) ||
+        (trimmedBefore.endsWith('[') && trimmedAfter.startsWith(']'))
+      ) {
+        const innerIndent = parentIndent + '    ';
+        const insertion = `\n${innerIndent}\n${parentIndent}`;
+        codeTextarea.value = val.slice(0, start) + insertion + val.slice(end);
+        const cursorPos = start + 1 + innerIndent.length;
+        codeTextarea.selectionStart = codeTextarea.selectionEnd = cursorPos;
+        updateEditorDisplay();
+        syncScroll();
+        return;
+      }
+
+      // Case B: Current line opens a Luau block (`function(...)`, `if ... then`, `elseif ... then`, `else`, `for/while ... do`, `repeat`, `{`)
+      const blockInfo = analyzeLineBlockOpener(trimmedBefore);
+      if (blockInfo.opens) {
+        const innerIndent = parentIndent + '    ';
+        const isBracketOnly = /[\{\(\[]\s*(--.*)?$/.test(trimmedBefore);
+        const trailingSuffix = currentLineAfter;
+        const netUnclosed = countNetUnclosedControlBlocks(val);
+
+        if (blockInfo.isRepeat && hasUnclosedRepeatBlock(val)) {
+          const insertion = `\n${innerIndent}\n${parentIndent}until `;
+          const replaceEnd = nextNewlineIdx === -1 ? val.length : nextNewlineIdx;
+          codeTextarea.value = val.slice(0, start) + insertion + trailingSuffix + val.slice(replaceEnd);
+          const cursorPos = start + 1 + innerIndent.length;
+          codeTextarea.selectionStart = codeTextarea.selectionEnd = cursorPos;
+        } else if (!isBracketOnly && !blockInfo.isContinuation && netUnclosed > 0) {
+          const insertion = `\n${innerIndent}\n${parentIndent}end${trailingSuffix}`;
+          const replaceEnd = nextNewlineIdx === -1 ? val.length : nextNewlineIdx;
+          codeTextarea.value = val.slice(0, start) + insertion + val.slice(replaceEnd);
+          const cursorPos = start + 1 + innerIndent.length;
+          codeTextarea.selectionStart = codeTextarea.selectionEnd = cursorPos;
+        } else {
+          // Block already balanced (or `else` / `elseif` / `{`): indent inside cleanly without adding an extra `end`
+          const insertion = `\n${innerIndent}`;
+          codeTextarea.value = val.slice(0, start) + insertion + val.slice(end);
+          const cursorPos = start + insertion.length;
+          codeTextarea.selectionStart = codeTextarea.selectionEnd = cursorPos;
+        }
+        updateEditorDisplay();
+        syncScroll();
+        return;
+      }
+
+      // Case C: Normal line inside nested blocks — maintain exact nesting indentation
+      const postLineDepth = Math.max(0, getLuauBlockNestingDepth(val.slice(0, start)));
+      const nextLineIndent = trimmedBefore.length === 0 && manualIndent.length > 0
+        ? manualIndent
+        : '    '.repeat(postLineDepth);
+
+      const insertion = `\n${nextLineIndent}`;
+      codeTextarea.value = val.slice(0, start) + insertion + val.slice(end);
+      codeTextarea.selectionStart = codeTextarea.selectionEnd = start + insertion.length;
+      updateEditorDisplay();
+      syncScroll();
+    }
+
+    codeTextarea.addEventListener('beforeinput', (e) => {
+      if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
+        e.preventDefault();
+        if (acVisible) {
+          acceptIntelliSenseItem();
+        } else {
+          handleSmartEnter();
+        }
+      }
+    });
+
+    codeTextarea.addEventListener('keydown', (e) => {
+      // 1. Ctrl+Space -> Open IntelliSense
+      if ((e.ctrlKey || e.metaKey) && e.code === 'Space') {
+        e.preventDefault();
+        computeCompletions(true);
+        return;
+      }
+
+      // 2. IntelliSense Popup Navigation
+      if (acVisible) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          acSelectedIndex = (acSelectedIndex + 1) % acItems.length;
+          renderIntelliSenseList();
+          updateIntelliSenseDocs();
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          acSelectedIndex = (acSelectedIndex - 1 + acItems.length) % acItems.length;
+          renderIntelliSenseList();
+          updateIntelliSenseDocs();
+          return;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault();
+          acceptIntelliSenseItem();
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          hideIntelliSense();
+          return;
+        }
+      }
+
+      // 3. Ctrl+Enter or Cmd+Enter -> Run Code
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        runLuauWorkspace();
+        return;
+      }
+
+      const start = codeTextarea.selectionStart;
+      const end = codeTextarea.selectionEnd;
+      const val = codeTextarea.value;
+
+      // 4. Tab / Shift+Tab
+      if (e.key === 'Tab') {
+        e.preventDefault();
+
+        if (start !== end || e.shiftKey) {
+          const blockStart = val.lastIndexOf('\n', start - 1) + 1;
+          const blockEndIdx = val.indexOf('\n', end);
+          const blockEnd = blockEndIdx === -1 ? val.length : blockEndIdx;
+          const selectedBlock = val.slice(blockStart, blockEnd);
+          const blockLines = selectedBlock.split('\n');
+
+          let deltaFirst = 0;
+          let deltaTotal = 0;
+          const updatedLines = blockLines.map((ln, idx) => {
+            if (e.shiftKey) {
+              const removed = ln.match(/^( {1,4}|\t)/);
+              const rmLen = removed ? removed[0].length : 0;
+              if (idx === 0) deltaFirst = -rmLen;
+              deltaTotal -= rmLen;
+              return ln.slice(rmLen);
+            } else {
+              if (idx === 0) deltaFirst = 4;
+              deltaTotal += 4;
+              return '    ' + ln;
+            }
+          });
+
+          codeTextarea.value = val.slice(0, blockStart) + updatedLines.join('\n') + val.slice(blockEnd);
+          codeTextarea.selectionStart = Math.max(blockStart, start + deltaFirst);
+          codeTextarea.selectionEnd = Math.max(blockStart, end + deltaTotal);
+          updateEditorDisplay();
+          return;
+        }
+
+        insertTabIndent();
+        return;
+      }
+
+      // 5. Smart Auto-Indent & Block Auto-Close on Enter
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleSmartEnter();
+        return;
+      }
+
+      // 6. Skip over already-closed brackets/quotes or auto-close pairs
+      if (start === end && [')', ']', '}', '"', "'", '`'].includes(e.key) && val[start] === e.key) {
+        e.preventDefault();
+        codeTextarea.selectionStart = codeTextarea.selectionEnd = start + 1;
+        updateCursorStatus();
+        return;
+      }
+
+      if (PAIRS[e.key] && start === end) {
+        e.preventDefault();
+        const closeChar = PAIRS[e.key];
+        codeTextarea.value = val.slice(0, start) + e.key + closeChar + val.slice(end);
+        codeTextarea.selectionStart = codeTextarea.selectionEnd = start + 1;
+        updateEditorDisplay();
+      }
+    });
+
+    function handleSmartAutoOutdent() {
+      const pos = codeTextarea.selectionStart;
+      const val = codeTextarea.value;
+      const lineStart = val.lastIndexOf('\n', pos - 1) + 1;
+      const lineTextBeforeCursor = val.slice(lineStart, pos);
+
+      const outdentMatch = lineTextBeforeCursor.match(/^(\s{4,})(end|else|elseif|until)$/);
+      if (outdentMatch) {
+        const currentSpaces = outdentMatch[1];
+        const keyword = outdentMatch[2];
+        const reducedSpaces = currentSpaces.slice(4);
+        const newLinePrefix = reducedSpaces + keyword;
+        codeTextarea.value = val.slice(0, lineStart) + newLinePrefix + val.slice(pos);
+        const newPos = lineStart + newLinePrefix.length;
+        codeTextarea.setSelectionRange(newPos, newPos);
+      }
+    }
+
+    codeTextarea.addEventListener('input', (e) => {
+      handleSmartAutoOutdent();
+      updateEditorDisplay();
+      syncScroll();
+
+      if (!e.inputType || e.inputType === 'insertText' || e.inputType === 'deleteContentBackward') {
+        computeCompletions(false);
+      } else {
+        hideIntelliSense();
+      }
+    });
+
+    codeTextarea.addEventListener('scroll', () => {
+      syncScroll();
+      if (acVisible) hideIntelliSense();
+    });
+
+    codeTextarea.addEventListener('click', () => {
+      updateCursorStatus();
+      hideIntelliSense();
+    });
+
+    codeTextarea.addEventListener('blur', () => {
+      setTimeout(() => hideIntelliSense(), 200);
+    });
+
+    codeTextarea.addEventListener('keyup', (e) => {
+      if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+        updateCursorStatus();
+      }
+    });
+
+    function formatActiveCode() {
+      const lines = codeTextarea.value.split('\n');
+      let indentLevel = 0;
+      const formatted = lines.map((raw) => {
+        const trimmed = raw.trim();
+        if (!trimmed) return '';
+
+        if (/^(end\b|else\b|elseif\b|until\b|[\}\)\]])/.test(trimmed)) {
+          indentLevel = Math.max(0, indentLevel - 1);
+        }
+
+        const result = '    '.repeat(indentLevel) + trimmed;
+        const isInlineTernary = /(\b(?:return|=)\s*|\(\s*|,\s*)if\s+.+\s+then\s+.+\s+else\s+/.test(trimmed);
+
+        const opensBlock =
+          (!isInlineTernary && /(\bthen|\bdo|\brepeat|\belse)\s*(--.*)?$/.test(trimmed)) ||
+          /^(local\s+)?function\b.*\).*(--.*)?$/.test(trimmed) ||
+          /[\{\(\[]\s*(--.*)?$/.test(trimmed);
+        const closesOnSameLine = /\bend\b|[\}\)\]]/.test(trimmed) && !/^(end\b|else\b|elseif\b|until\b|[\}\)\]])/.test(trimmed);
+
+        if (opensBlock && !closesOnSameLine) {
+          indentLevel++;
+        }
+        return result;
+      });
+
+      codeTextarea.value = formatted.join('\n');
+      updateEditorDisplay();
+      showToast('Formatted indentation');
+    }
+
+    // ---------------------------------------------------------------------------
+    // 7. TOUCH QUICK-CODE BAR & UI CONTROLS
+    // ---------------------------------------------------------------------------
+    document.getElementById('touch-quick-bar').addEventListener('mousedown', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      e.preventDefault(); // Keep textarea focused on iPadOS/mobile!
+
+      if (btn.dataset.quick === 'tab') {
+        insertTabIndent();
+        return;
+      }
+      if (btn.dataset.quick === 'suggest') {
+        codeTextarea.focus();
+        computeCompletions(true);
+        return;
+      }
+      if (btn.dataset.insert !== undefined) {
+        const start = codeTextarea.selectionStart;
+        const end = codeTextarea.selectionEnd;
+        const val = codeTextarea.value;
+        const txt = btn.dataset.insert;
+        codeTextarea.value = val.slice(0, start) + txt + val.slice(end);
+        codeTextarea.focus();
+        codeTextarea.setSelectionRange(start + txt.length, start + txt.length);
+        handleSmartAutoOutdent();
+        updateEditorDisplay();
+        computeCompletions(false);
+        return;
+      }
+      if (btn.dataset.pair !== undefined) {
+        const start = codeTextarea.selectionStart;
+        const end = codeTextarea.selectionEnd;
+        const val = codeTextarea.value;
+        const pair = btn.dataset.pair;
+        codeTextarea.value = val.slice(0, start) + pair + val.slice(end);
+        codeTextarea.focus();
+        codeTextarea.setSelectionRange(start + 1, start + 1);
+        updateEditorDisplay();
+      }
+    });
+
+    function switchConsoleTab(tab) {
+      const tabConsole = document.getElementById('tab-console');
+      const tabProblems = document.getElementById('tab-problems');
+
+      if (tab === 'console') {
+        viewConsole.classList.remove('hidden');
+        viewProblems.classList.add('hidden');
+        tabConsole.className = 'px-2.5 py-1 rounded-md text-xs font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center gap-1.5 cursor-pointer transition-colors';
+        tabProblems.className = 'px-2.5 py-1 rounded-md text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-ide-hover flex items-center gap-1.5 cursor-pointer transition-colors';
+      } else {
+        viewConsole.classList.add('hidden');
+        viewProblems.classList.remove('hidden');
+        tabProblems.className = 'px-2.5 py-1 rounded-md text-xs font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center gap-1.5 cursor-pointer transition-colors';
+        tabConsole.className = 'px-2.5 py-1 rounded-md text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-ide-hover flex items-center gap-1.5 cursor-pointer transition-colors';
+      }
+    }
+
+    const fileModal = document.getElementById('file-modal');
+    const modalTitle = document.getElementById('modal-title');
+    const modalInput = document.getElementById('modal-filename-input');
+    const modalError = document.getElementById('modal-error');
+
+    function openFileModal(mode, targetFile = null) {
+      modalMode = mode;
+      renameTarget = targetFile;
+      modalError.classList.add('hidden');
+      if (mode === 'create') {
+        modalTitle.textContent = 'Create New Luau File';
+        modalInput.value = '';
+      } else {
+        modalTitle.textContent = `Rename ${targetFile}`;
+        modalInput.value = targetFile;
+      }
+      fileModal.classList.remove('hidden');
+      fileModal.classList.add('flex');
+      setTimeout(() => modalInput.focus(), 50);
+    }
+
+    function closeFileModal() {
+      fileModal.classList.add('hidden');
+      fileModal.classList.remove('flex');
+    }
+
+    function confirmFileModal() {
+      let name = modalInput.value.trim();
+      if (!name) {
+        modalError.textContent = 'Filename cannot be empty.';
+        modalError.classList.remove('hidden');
+        return;
+      }
+      if (!name.endsWith('.luau')) name += '.luau';
+
+      if (modalMode === 'create') {
+        if (workspaceFiles[name] !== undefined) {
+          modalError.textContent = `A file named '${name}' already exists.`;
+          modalError.classList.remove('hidden');
+          return;
+        }
+        const modVar = name.replace(/\.luau$/, '').replace(/[^a-zA-Z0-9_]/g, '_');
+        workspaceFiles[name] = `--!strict\n-- ${name}\n\nlocal ${modVar} = {}\n\nreturn ${modVar}\n`;
+        activeFile = name;
+        loadActiveFile();
+        closeFileModal();
+        showToast(`Created ${name}`);
+      } else if (modalMode === 'rename') {
+        if (name !== renameTarget && workspaceFiles[name] !== undefined) {
+          modalError.textContent = `A file named '${name}' already exists.`;
+          modalError.classList.remove('hidden');
+          return;
+        }
+        const content = workspaceFiles[renameTarget];
+        delete workspaceFiles[renameTarget];
+        workspaceFiles[name] = content;
+        if (activeFile === renameTarget) activeFile = name;
+        loadActiveFile();
+        closeFileModal();
+        showToast(`Renamed to ${name}`);
+      }
+    }
+
+    document.getElementById('btn-new-file').addEventListener('click', () => openFileModal('create'));
+    document.getElementById('modal-close').addEventListener('click', closeFileModal);
+    document.getElementById('modal-cancel').addEventListener('click', closeFileModal);
+    document.getElementById('modal-confirm').addEventListener('click', confirmFileModal);
+    modalInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') confirmFileModal();
+      if (e.key === 'Escape') closeFileModal();
+    });
+
+    document.getElementById('btn-run').addEventListener('click', runLuauWorkspace);
+    document.getElementById('btn-typecheck').addEventListener('click', runStaticTypeChecker);
+    document.getElementById('btn-suggest').addEventListener('click', () => {
+      codeTextarea.focus();
+      computeCompletions(true);
+    });
+    document.getElementById('btn-clear-output').addEventListener('click', clearConsole);
+    document.getElementById('btn-format').addEventListener('click', formatActiveCode);
+    document.getElementById('tab-console').addEventListener('click', () => switchConsoleTab('console'));
+    document.getElementById('tab-problems').addEventListener('click', () => switchConsoleTab('problems'));
+
+    document.getElementById('preset-select').addEventListener('change', (e) => {
+      const presetKey = e.target.value;
+      const preset = PRESETS[presetKey];
+      if (preset) {
+        workspaceFiles = JSON.parse(JSON.stringify(preset.files));
+        activeFile = preset.activeFile;
+        loadActiveFile();
+        clearConsole();
+        showToast(`Loaded preset: ${e.target.options[e.target.selectedIndex].text.replace('Preset: ', '')}`);
+      }
+    });
+
+    document.getElementById('btn-reset-workspace').addEventListener('click', () => {
+      const select = document.getElementById('preset-select');
+      const preset = PRESETS[select.value] || PRESETS.welcome;
+      workspaceFiles = JSON.parse(JSON.stringify(preset.files));
+      activeFile = preset.activeFile;
+      loadActiveFile();
+      showToast('Workspace reset to preset default');
+    });
+
+    document.getElementById('btn-download').addEventListener('click', () => {
+      const blob = new Blob([workspaceFiles[activeFile]], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = activeFile;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded ${activeFile}`);
+    });
+
+    document.getElementById('btn-copy-output').addEventListener('click', () => {
+      const text = consoleLogs.map((l) => `[${l.timestamp}] [${l.type.toUpperCase()}] ${l.message}`).join('\n');
+      if (!text) {
+        showToast('Console is empty');
+        return;
+      }
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+      showToast('Copied console output to clipboard');
+    });
+
+    function applyFontSize(size) {
+      editorFontSize = Math.min(22, Math.max(11, size));
+      document.getElementById('font-size-label').textContent = `${editorFontSize}px`;
+      codeTextarea.style.fontSize = `${editorFontSize}px`;
+      codeBackdrop.style.fontSize = `${editorFontSize}px`;
+      lineNumbers.style.fontSize = `${editorFontSize}px`;
+    }
+    document.getElementById('btn-font-inc').addEventListener('click', () => applyFontSize(editorFontSize + 1));
+    document.getElementById('btn-font-dec').addEventListener('click', () => applyFontSize(editorFontSize - 1));
+
+    document.getElementById('btn-theme').addEventListener('click', () => {
+      document.documentElement.classList.toggle('dark');
+      const isDark = document.documentElement.classList.contains('dark');
+      showToast(isDark ? 'Switched to Dark Mode' : 'Switched to Light Mode');
+    });
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toast-msg').textContent = msg;
+      toast.classList.remove('opacity-0');
+      toast.classList.add('opacity-100');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100');
+        toast.classList.add('opacity-0');
+      }, 2200);
+    }
+
+    // ---------------------------------------------------------------------------
+    // 8. RESIZABLE SPLIT PANE (DESKTOP & MOBILE)
+    // ---------------------------------------------------------------------------
+    const workspace = document.getElementById('workspace');
+    const editorPane = document.getElementById('editor-pane');
+    const consolePane = document.getElementById('console-pane');
+    const resizerDesktop = document.getElementById('split-resizer');
+    const resizerMobile = document.getElementById('split-resizer-mobile');
+
+    let isResizing = false;
+
+    function startResize() {
+      isResizing = true;
+      resizerDesktop.classList.add('active');
+      resizerMobile.classList.add('active');
+      document.body.style.cursor = window.innerWidth >= 1024 ? 'col-resize' : 'row-resize';
+    }
+
+    function stopResize() {
+      if (!isResizing) return;
+      isResizing = false;
+      resizerDesktop.classList.remove('active');
+      resizerMobile.classList.remove('active');
+      document.body.style.cursor = '';
+    }
+
+    function handleResize(clientX, clientY) {
+      if (!isResizing) return;
+      const rect = workspace.getBoundingClientRect();
+      if (window.innerWidth >= 1024) {
+        const pct = Math.min(80, Math.max(25, ((clientX - rect.left) / rect.width) * 100));
+        editorPane.style.flex = `1 1 ${pct}%`;
+        consolePane.style.flex = `1 1 ${100 - pct}%`;
+      } else {
+        const pct = Math.min(80, Math.max(25, ((clientY - rect.top) / rect.height) * 100));
+        editorPane.style.flex = `1 1 ${pct}%`;
+        consolePane.style.flex = `1 1 ${100 - pct}%`;
+      }
+    }
+
+    resizerDesktop.addEventListener('mousedown', startResize);
+    resizerMobile.addEventListener('mousedown', startResize);
+    resizerMobile.addEventListener('touchstart', (e) => startResize(e.touches[0]), { passive: true });
+
+    window.addEventListener('mousemove', (e) => handleResize(e.clientX, e.clientY));
+    window.addEventListener('touchmove', (e) => {
+      if (isResizing && e.touches[0]) handleResize(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+    window.addEventListener('mouseup', stopResize);
+    window.addEventListener('touchend', stopResize);
+
+    // ---------------------------------------------------------------------------
+    // 9. IMMEDIATE INITIALIZATION
+    // ---------------------------------------------------------------------------
+    function initLuauStudio() {
+      loadActiveFile();
+      if (typeof fengari === 'undefined') {
+        document.getElementById('vm-status-dot').className = 'w-2 h-2 rounded-full bg-amber-500';
+        document.getElementById('vm-status-text').textContent = 'Offline Fallback Runtime Active';
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initLuauStudio);
+    } else {
+      initLuauStudio();
+    }
+  </script>
+</body>
+</html>
